@@ -1,11 +1,6 @@
-> [!IMPORTANT] 
-> **status update 2026-10-21**  
-> I don't have time to maintain shira right now, and the current design has revealed a few issues which cause it to not work properly quite often. I will eventually rewrite it and it'll come back simpler & more useful than ever. If you'd like to help out with the development of shira, message me on discord: kraxen72  
-> Thank you to everyone who used this version of shira!  
->
-> \- kraxen
 
-<h1 align="center">shira</h1>
+
+<h1 align="center">better, shira</h1>
 <p align="center"><img src="logo.svg" height=200></img></p>
 <h4 align="center">A smart music downloader</h4>
 <p align="center">
@@ -91,8 +86,13 @@ If you have previously installed shira, it's important to update it to the last 
 - Thanks to [this pydantic blogpost](https://pydantic.dev/articles/inline-snapshot) for introducing me to `inline-snapshot`, because otherwise shira probably wouldn't have tests. :)
 
 ### Support development
+
+**I, myself do not take donations. You can instead support the original developer.**
+You can support the original developer through here. 
+
 [![Recurring donation via Liberapay](https://liberapay.com/assets/widgets/donate.svg)](https://liberapay.com/KraXen72) [![One-time donation via ko-fi.com](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/kraxen72)  
-Any donations are highly appreciated! <3
+
+donations are highly appreciated! <3
 
 ## Configuration
 Shira can be configured using the command line arguments or the config file.  
