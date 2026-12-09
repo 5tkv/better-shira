@@ -1,0 +1,12 @@
+# depedencies
+click
+yt-dlp==2026.6.9
+ytmusicapi==1.12.1
+mediafile
+pillow
+requests-cache
+python-dateutil
+pytest
+pytest-timeout
+inline-snapshot
+taskipy

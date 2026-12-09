@@ -41,8 +41,8 @@ def no_config_callback(ctx: click.Context, param: click.Parameter, no_config_fil
 
 @click.command()
 @click.argument("urls", nargs=-1, type=str, required=True)
-@click.option("--final-path", "-f", type=Path, default="./YouTube Music", help="Path where the downloaded files will be saved.")
-@click.option("--temp-path", "-t", type=Path, default="./temp", help="Path where the temporary files will be saved.")
+@click.option("--final-path", "-f", type=Path, default="./YouTube Music", help="Path where the downloaded files will be saved. Caution: If -t and -f are the same, the program WILL delete all files in the folder, since shutil deletes the temp folder.")
+@click.option("--temp-path", "-t", type=Path, default="./temp", help="Path where the temporary files will be saved. CAUTION: If -t and -f are the same, the program WILL delete all files in the folder, since shutil deletes the temp folder.")
 @click.option("--cookies-location", "-c", type=Path, default=None, help="Location of the cookies file.")
 @click.option("--ffmpeg-location", type=Path, default="ffmpeg", help="Location of the FFmpeg binary.")
 @click.option("--config-location", type=Path, default=Path.home() / ".shiradl" / "config.json", help="Location of the config file.")
@@ -171,7 +171,13 @@ def cli(
 				logger.debug("Applied cover Image")
 				final_location = dl.get_final_location(tags, ".mp3" if dl.soundcloud is True else ".m4a", is_single, single_folder)
 				logger.debug(f'Final location is "{final_location}"')
-				temp_location = dl.get_temp_location(track["id"])
+				if final_location == temp_path or final_location == temp_path.parent:
+					input("Caution, the final location is the same as it's temporary location, This will cause data loss if your final folder has data that you need (Like your downloads folder), are you 100% sure you would like to continue? (y/n)")
+					if input().strip().captialize().Lower() !="n":
+						print("Exiting, please restart and recheck your final folders.")
+						exit(1)
+					if input().strip().capitalize().Lower() !="y":
+						temp_location = dl.get_temp_location(track["id"])
 				if not final_location.exists() or overwrite:
 					logger.debug(f'Downloading to "{temp_location}"')
 					if no_download:
@@ -212,5 +218,5 @@ def cli(
 			finally:
 				if temp_path.exists():
 					logger.debug(f'Cleaning up "{temp_path}"')
-					dl.cleanup()
+					dl.cleanup() # calls dl cleanup (well no shit bro)
 	logger.info(f"Done ({error_count} error(s))")

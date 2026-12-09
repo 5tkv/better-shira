@@ -259,11 +259,11 @@ class Dl:
 			f.write(get_cover(tags["cover_url"]))
 
 	def cleanup(self):
-		shutil.rmtree(self.temp_path)
-
+		shutil.rmtree(self.temp_path)  ## this can delete something important if the temp_path is set to a wrong location, so be careful with this
+		
 	def get_audio_codec(self, file_path):
 		"""Use ffprobe to extract the audio codec of the given file."""
-		# TODO make sure ffprobe is in path as well? otherwise just allow pre-determined codecs like before this MR
+		## TODO make sure ffprobe is in path as well? otherwise just allow pre-determined codecs like before this MR
 		cmd = [
 			"ffprobe",
 			"-v", "error",
