@@ -26,6 +26,7 @@ class Dl:
 		template_file: str,
 		exclude_tags: str | None,
 		truncate: int,
+		audio_preference: str,
 		dump_json: bool = False,
 		use_playlist_name: bool = False,
 		**kwargs,
@@ -42,6 +43,7 @@ class Dl:
 		self.cover_quality = cover_quality
 		self.template_folder = template_folder
 		self.template_file = template_file
+		self.audio_preference = audio_preference
 		self.exclude_tags = [i.lower() for i in exclude_tags.split(",")] if exclude_tags is not None else []
 		self.truncate = None if truncate is not None and truncate < 4 else truncate
 
@@ -224,7 +226,7 @@ class Dl:
 		)
 
 	def download(self, video_id, temp_location):
-		ydl_opts = {**self.default_ydl_opts, "format": self.itag, "outtmpl": str(temp_location)}
+		ydl_opts = {**self.default_ydl_opts, "audio_preference": self.audio_preference, "outtmpl": str(temp_location)}
 
 		if self.cookies_location is not None:
 			ydl_opts["cookiefile"] = str(self.cookies_location)
@@ -236,7 +238,7 @@ class Dl:
 		# it's debatable whether soundcloud's mp3 is better than their opus
 		# because they might just use lower quality audio for opus (there have been complaints)
 		# this can be possibly later changed, for now we'll stick to mp3
-		ydl_opts = {**self.default_ydl_opts, "format": "mp3", "outtmpl": str(temp_location)}
+		ydl_opts = {**self.default_ydl_opts, "audio_preference": self.audio_preference, "outtmpl": str(temp_location)}
 
 		if self.cookies_location is not None:
 			ydl_opts["cookiefile"] = str(self.cookies_location)

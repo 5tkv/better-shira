@@ -51,6 +51,7 @@ def no_config_callback(ctx: click.Context, param: click.Parameter, no_config_fil
 @click.option("--cover-format", type=click.Choice(["jpg", "png"]), default="jpg", help="Format of the cover.")
 @click.option("--cover-quality", type=click.IntRange(1, 100), default=94, help="JPEG quality of the cover.")
 @click.option("--cover-img", type=Path, default=None, help="Path to image or folder of images named video/song id")
+@click.option("--audio-preference", type=click.Choice(["opus, aac, mp3, m4a, ogg"]), default="mp3", help="What your audio files should be saved in, the default is mp3. This comes at a caviat, better-shira will try to download in your preference, but this can't be guarenteeed. If your audio preference is not available, it will download in the best available format. If you want to ensure your audio files are in your preference, you can use ffmpeg to convert them after downloading.")
 @click.option("--cover-crop", type=click.Choice(["auto", "crop", "pad"]), default="auto", help="'crop' takes a 1:1 square from the center, pad always pads top & bottom")
 @click.option("--template-folder", type=str, default="{albumartist}/{album}", help="Template of the album folders as a format string.")
 @click.option("--template-file", type=str, default="{track:02d} {title}", help="Template of the song files as a format string.")
@@ -93,6 +94,7 @@ def cli(
 	single_folder: bool,
 	use_playlist_name: bool,
 	no_download: bool,
+	audio_preference: str,
 ):
 	logger = logging.getLogger(__name__)
 	logger.setLevel(log_level)
@@ -123,6 +125,7 @@ def cli(
 		template_file,
 		exclude_tags,
 		truncate,
+		audio_preference,
 		dump_json=log_level == "DEBUG",
 		use_playlist_name=use_playlist_name
 	)
@@ -176,6 +179,7 @@ def cli(
 					if input().strip().captialize().Lower() !="n":
 						print("Exiting, please restart and recheck your final folders.")
 						exit(1)
+
 					if input().strip().capitalize().Lower() !="y":
 						temp_location = dl.get_temp_location(track["id"])
 				if not final_location.exists() or overwrite:
@@ -218,5 +222,5 @@ def cli(
 			finally:
 				if temp_path.exists():
 					logger.debug(f'Cleaning up "{temp_path}"')
-					dl.cleanup() # calls dl cleanup (well no shit bro)
+					dl.cleanup() 
 	logger.info(f"Done ({error_count} error(s))")
