@@ -50,11 +50,11 @@ class Dl:
 		self.dump_json = dump_json
 		self.tags: Tags | None = None 
 		self.soundcloud = False
-		self.default_ydl_opts = {"progress": True, "quiet": True, "no_warnings": True, "fixup": "never"}
+		self.default_ydl_opts = {"progress": True, "quiet": True, "no_warnings": True, "fixup": "never", "js_runtimes": {"node": {}}}
 		self.use_playlist_name = use_playlist_name
 
 	def get_ydl_extract_info(self, url) -> dict:
-		ydl_opts: dict[str, str | bool] = {"quiet": True, "no_warnings": True, "extract_flat": True}
+		ydl_opts: dict = {"quiet": True, "no_warnings": True, "extract_flat": True, "js_runtimes": {"node": {}}}
 		if self.cookies_location is not None:
 			ydl_opts["cookiefile"] = str(self.cookies_location)
 		with YoutubeDL(ydl_opts) as ydl:
@@ -226,7 +226,7 @@ class Dl:
 		)
 
 	def download(self, video_id, temp_location):
-		ydl_opts = {**self.default_ydl_opts, "audio_preference": self.audio_preference, "outtmpl": str(temp_location)}
+		ydl_opts = {**self.default_ydl_opts, "format": "141/140/bestaudio[ext=m4a]/bestaudio", "outtmpl": str(temp_location)}
 
 		if self.cookies_location is not None:
 			ydl_opts["cookiefile"] = str(self.cookies_location)
