@@ -1,6 +1,6 @@
 # depedencies
 click
-yt-dlp==2026.6.9
+yt-dlp
 ytmusicapi==1.12.1
 mediafile
 pillow
