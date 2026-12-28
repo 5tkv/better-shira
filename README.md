@@ -1,6 +1,7 @@
 
 
-<h1 align="center">better, shira</h1>
+<h1 align="center">shira (rework)</h1>
+<h1 align="center">NOT READY FOR DEPLOYMENT</h1>
 <p align="center"><img src="logo.svg" height=200></img></p>
 <h4 align="center">A smart music downloader</h4>
 <p align="center">
