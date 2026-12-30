@@ -1,39 +1,43 @@
+<h1 align="center">shira</h1>
+<p align="center"><img src="logo.svg" height="200" alt="shira logo" /></p>
+<h4 align="center">A smart music downloader</h4>
+<p align="center">
+  <em>Download music from YouTube, YouTube Music, and SoundCloud with rich metadata and minimal effort.</em><br />
+  <em>Fork maintained at <a href="https://github.com/Warsaw-Pact/shira">Warsaw-Pact/shira</a>.</em>
+</p>
+
 ## What's Fixed in This Fork
 
-* Removed the pinned `yt-dlp==2026.6.9` constraint so newer `yt-dlp` releases can be installed.
-
-* Passed `js_runtimes: {"node": {}}` to `yt_dlp.YoutubeDL` in `shiradl/dl.py` so YouTube signature/n-challenges are solved properly.
-
-* Replaced the unsupported `"audio_preference"` option with `"format": "141/140/bestaudio[ext=m4a]/bestaudio"` in `shiradl/dl.py` (prioritizes 256kbps AAC Premium when cookies are provided).
-
-* Fixed `UnboundLocalError` for `temp_location` in `shiradl/cli.py` by initializing it outside the `temp_path` warning block.
+- Removed the pinned `yt-dlp==2026.6.9` constraint in `pyproject.toml` and `requirements.txt` and switched to `yt-dlp[default]` for JavaScript challenge solving.
+  - Note: `uv.lock` still needs to be refreshed locally with `uv lock --upgrade-package yt-dlp` (then committed) before `uv sync` / `uv run` picks up the new constraint.
+- Passed `js_runtimes: {"node": {}}` to `yt_dlp.YoutubeDL` in [`shiradl/dl.py`](./shiradl/dl.py) so YouTube signature/n-challenges are solved properly.
+- Fixed the `--itag` option so the default `auto` tries `"141/140/bestaudio[ext=m4a]/bestaudio"` (prioritizing 256kbps AAC Premium when cookies are provided), while still honoring explicit itags/formats.
+- Restored SoundCloud downloads by replacing the unsupported `"audio_preference"` `yt-dlp` option with `"format": "mp3"` in [`shiradl/dl.py`](./shiradl/dl.py).
+- Fixed `UnboundLocalError` for `temp_location` and replaced the broken `-f`/`-t` warning block in [`shiradl/cli.py`](./shiradl/cli.py) with a pre-download resolved-path check using `click.confirm`.
+- Fixed the `--audio-preference` `click.Choice` definition in [`shiradl/cli.py`](./shiradl/cli.py) (separate format choices instead of one comma-separated string).
+- Fixed Python 3.11 f-string syntax compatibility and prevented `mbtag` from wiping existing `mb_*` tags on fetch failures or empty matches in [`shiradl/mbtag.py`](./shiradl/mbtag.py).
+- Fixed multi-URL state leakage (`soundcloud` / `final_path`), lyrics fetching on track 1, `ffprobe` path resolution, `https://` download URL scheme, MP3 `faststart` handling, `save_cover` ignoring `cover_bytes`, `smart_tag`/`get_year`/`dash_split`/`clean_title` edge cases, portrait/RGBA cover handling, MusicBrainz `joinphrase`/Lucene/state-leakage bugs, and exit codes / config validation / duplicate tracebacks in `cli.py`.
+- Added an offline unit test suite in [`tests/unit.test.py`](./tests/unit.test.py).
 
 ## Installation
 
 You need to have:
 
-* [python](https://www.python.org/downloads/) (**3.11+**) installed
+- [Python](https://www.python.org/downloads/) (**3.11+**) installed
+- `ffmpeg` (and `ffprobe`) installed (see [Installing ffmpeg](#installing-ffmpeg)) and added to `PATH`, or [specify it with `--ffmpeg-location`](#configuration)
+- **`nodejs`** installed and added to `PATH` (required by `yt-dlp` to solve YouTube's JavaScript challenges; e.g., `sudo dnf install -y nodejs` on Fedora, `sudo apt install -y nodejs` on Debian/Ubuntu, or from [nodejs.org](https://nodejs.org/))
 
-* `ffmpeg` installed (See [Installing ffmpeg](#installing-ffmpeg)) and added to PATH, or [specify it with `--ffmpeg-location`](#configuration)/[config](#configuration)
+Installation methods (installs this fork from GitHub):
 
-* **`nodejs`** installed and added to PATH (required by `yt-dlp` to solve YouTube's JavaScript challenges; e.g., `sudo dnf install -y nodejs` on Fedora, `sudo apt install -y nodejs` on Debian/Ubuntu, or from [nodejs.org](https://nodejs.org/))
-
-Installation methods (installs this fixed fork from GitHub):
-
-1. **uv** (preferred) -> [install uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
-
+1. **uv** (preferred) — [install uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
    ```bash
    uv tool install git+https://github.com/Warsaw-Pact/shira
    ```
-
-2. **pipx** -> [install pipx](https://pipx.pypa.io/stable/installation/#installing-pipx), then run:
-
+2. **pipx** — [install pipx](https://pipx.pypa.io/stable/installation/#installing-pipx), then run:
    ```bash
    pipx install git+https://github.com/Warsaw-Pact/shira
    ```
-
 3. **Local installation with `pip` / `venv`:**
-
    ```bash
    git clone https://github.com/Warsaw-Pact/shira
    cd shira
@@ -41,159 +45,125 @@ Installation methods (installs this fixed fork from GitHub):
    source .venv/bin/activate
    pip install -e .
    ```
+4. **Local installation with `uv` (for development):** see [Contributing](#contributing).
 
-4. local installation with uv (for development) - see [Contributing](#Contributing)
-
-> If you don't want to install shira and just want to try it out / use it once, run:
+> To run shira once without installing:
 > ```bash
 > uvx --from git+https://github.com/Warsaw-Pact/shira shiradl <args>
 > ```
 
 ### Updating
 
-If you have previously installed this fork, it's important to update it to the latest version, otherwise it may not work.
+If you have previously installed this fork, update it to the latest version if downloads stop working:
 
-* [uv](https://docs.astral.sh/uv/getting-started/installation/): `uv tool install --force git+https://github.com/Warsaw-Pact/shira`
-
-* [pipx](https://pipx.pypa.io/stable/installation/#installing-pipx): `pipx install --force git+https://github.com/Warsaw-Pact/shira`
-
-* **If using a local `.venv`:** run `git pull && pip install -U "yt-dlp[default]"` whenever YouTube breaks downloads.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/): `uv tool install --force git+https://github.com/Warsaw-Pact/shira`
+- [pipx](https://pipx.pypa.io/stable/installation/#installing-pipx): `pipx install --force git+https://github.com/Warsaw-Pact/shira`
+- **Local `.venv`:** `git pull && pip install -U "yt-dlp[default]"`
 
 **Guides**: [Using a cookies file](#setting-a-cookies-file), [**Troubleshooting**](#troubleshooting)
 
 ## Usage Examples
 
-* `shiradl https://music.youtube.com/watch?v=HdX2COsY2Xk` **YouTube Music**
+- `shiradl https://music.youtube.com/watch?v=HdX2COsY2Xk` **YouTube Music**
+- `shiradl https://www.youtube.com/watch?v=X0-AvRA7kB0` **YouTube (video)**
+- `shiradl https://soundcloud.com/neffexmusic/fight-back` **SoundCloud**
+- `shiradl https://music.youtube.com/playlist?list=PLC1og_v3eb4jE0bmdkWtizrSQ4zt86-3D` **Album/Playlist**
+- `shiradl -u ./links.txt` **List of links to download**
+  - Note: extra query parameters after `&` (such as `&list=...` on a `watch?v=...` URL) are stripped so only the single track is downloaded; use a `playlist?list=...` URL to download an entire playlist.
+  - [See all CLI options/flags](#configuration)
 
-* `shiradl "https://music.youtube.com/watch?v=8YwKlPH93Ps&list=PLC1og_v3eb4jE0bmdkWtizrSQ4zt86-3D"`
-
-* `shiradl https://www.youtube.com/watch?v=X0-AvRA7kB0` **YouTube (video)**
-
-* `shiradl https://soundcloud.com/neffexmusic/fight-back` **SoundCloud**
-
-* `shiradl https://music.youtube.com/playlist?list=PLC1og_v3eb4jE0bmdkWtizrSQ4zt86-3D` **Album/Playlist**
-
-* `shiradl -u ./links.txt` **List of links to download**
-
-  * [See all cli options/flags](#Configuration)
+For adding MusicBrainz IDs to existing audio files, see the work-in-progress `mbtag` utility in [`mbtag.md`](./mbtag.md).
 
 ## Goals
 
-* Provide an easy way to download audio from YouTube Music, YouTube or SoundCloud
-
-  * Instead of a GUI/manual input for some steps like in [tiger](https://github.com/KraXen72/tiger), shira requires no additional user input once ran.
-
-* Provide objectively correct or at least very reasonable music metadata & properly tag music files.
-
-  * objectively correct: Shira queries the [MusicBrainz Database](https://musicbrainz.org) and [YouTube Music's API](https://github.com/sigma67/ytmusicapi) to get metadata
-
-  * very reasonable: When downloading a Youtube video, tags will be inferred from the video info: `title`, `channel_name`, `description`, `upload_date`, etc.
+- Provide an easy way to download audio from YouTube Music, YouTube, or SoundCloud
+  - Instead of a GUI or manual prompts like [tiger](https://github.com/KraXen72/tiger), shira runs non-interactively once started (aside from the `-f`/`-t` safety confirmation).
+- Provide objectively correct or reasonable music metadata and properly tag music files.
+  - Objectively correct: shira queries the [MusicBrainz Database](https://musicbrainz.org) and [YouTube Music's API](https://github.com/sigma67/ytmusicapi).
+  - Reasonable fallback: for regular YouTube videos, tags are inferred from `title`, `channel`, `upload_date`, etc.
 
 ## Tagging
 
-* Adds a [lot of metadata](#tag-variables) to music files, in these [native tags](https://github.com/OxygenCobalt/Auxio/wiki/Supported-Metadata) (m4a, mp3)
-
-* Embeds proper `m4a` (iTunes) and `.mp3` (ID3v2.4) tags with [mediafile](https://github.com/beetbox/mediafile)
-
-* Uses [YouTube Music's API](https://github.com/sigma67/ytmusicapi) to get info.
-
-* Uses [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API) to resolve MusicBrainz ID's from their api
-
-  * `track`, `album`, `artist`, `albumartist` ids
-
-    * falls back to `artist`, `albumartist` if this recording can't be found, but artist can.
-
-* Uses my custom smart-metadata system from [tiger](https://github.com/KraXen72/tiger) for non-music videos
-
-  * collects as much information as possible for each tag, and selects the value with most occurrences (with fallbacks)
-
-* Cleans up messy titles into more reasonable ones:
-
-  * `IDOL【ENGLISH EDM COVER】「アイドル」 by ARTIST【Artist1 x @Artist2 】` =>
-
-  * `IDOL [ENGLISH EDM COVER] [アイドル] by ARTIST`
-
-* Is smart about turning a video's thumbnail into a square album cover
+- Adds a [variety of metadata](#tag-variables) to music files in [native tags](https://github.com/OxygenCobalt/Auxio/wiki/Supported-Metadata) (`m4a`, `mp3`).
+- Embeds proper `m4a` (iTunes) and `mp3` (ID3v2.4) tags with [mediafile](https://github.com/beetbox/mediafile).
+- Uses [YouTube Music's API](https://github.com/sigma67/ytmusicapi) to get album/track info.
+- Uses the [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API) to resolve MusicBrainz IDs:
+  - `track`, `album`, `artist`, and `albumartist` IDs
+  - Falls back to `artist` and `albumartist` if the recording isn't found, but the artist is.
+- Uses the smart-metadata system from [tiger](https://github.com/KraXen72/tiger) for non-music videos (collects candidate values for each tag and picks the most common).
+- Cleans up messy titles into more reasonable ones:
+  - `IDOL【ENGLISH EDM COVER】「アイドル」 by ARTIST【Artist1 x @Artist2 】` => `IDOL [ENGLISH EDM COVER] [アイドル] by ARTIST`
+- Turns non-square video thumbnails into 1:1 album covers (see [Smart crop](#smart-crop)).
 
 ## About & Credits
 
-* **This software is for educational purposes only and comes without any warranty**; See [LICENSE](./LICENSE).
-
-* Credits for copyright-free example tracks used: [Andy Leech](https://soundcloud.com/andyleechmusic), [4lienetic](https://soundcloud.com/4lienetic), [NEFFEX](https://soundcloud.com/neffexmusic)
-
-* The name **Shira** was inspired by a saber-toothed [tiger](https://github.com/KraXen72/tiger) from [Ice Age](https://iceage.fandom.com/wiki/Shira).
-
-* It also means ['poetry', 'singing' or 'music'](https://www.wikiwand.com/en/Shira_\(given_name\)) in Hebrew.
-
-* The project is based on my previous [YouTube downloader tiger](https://github.com/KraXen72/tiger) and [Glomatico's YouTube Music Downloader](https://github.com/glomatico/gytmdl)
-
-* Project logo is based on this [DeviantArt fanart](https://www.deviantart.com/f-a-e-l-e-s/art/Ice-age-5-Shira-and-Diego-757174602), which has been modified, vectorized and cleaned up.
-
-* Thanks to [this pydantic blogpost](https://pydantic.dev/articles/inline-snapshot) for introducing me to `inline-snapshot`, because otherwise shira probably wouldn't have tests. :)
-
-* KraXen72 for creating shira
+- **This software is for educational purposes only and comes without any warranty**; see [LICENSE](./LICENSE).
+- Credits for copyright-free example tracks used: [Andy Leech](https://soundcloud.com/andyleechmusic), [4lienetic](https://soundcloud.com/4lienetic), [NEFFEX](https://soundcloud.com/neffexmusic).
+- The name **Shira** was inspired by the saber-toothed [tiger](https://github.com/KraXen72/tiger) from [Ice Age](https://iceage.fandom.com/wiki/Shira).
+- It also means ['poetry', 'singing', or 'music'](https://www.wikiwand.com/en/Shira_\(given_name\)) in Hebrew.
+- Based on [tiger](https://github.com/KraXen72/tiger) and [Glomatico's YouTube Music Downloader](https://github.com/glomatico/gytmdl).
+- Project logo is based on this [DeviantArt fanart](https://www.deviantart.com/f-a-e-l-e-s/art/Ice-age-5-Shira-and-Diego-757174602), modified, vectorized, and cleaned up.
+- Thanks to [this pydantic blogpost](https://pydantic.dev/articles/inline-snapshot) for introducing `inline-snapshot` for testing.
+- Thanks to KraXen72 for creating [shira](https://github.com/KraXen72/shira).
 
 ### Support development
 
-**I, myself do not take donations. You can instead support the original developer.**
-You can support the original developer through here.
-
-donations are highly appreciated! <3
+This fork does not accept donations. If you'd like to support the original project, visit [KraXen72/shira](https://github.com/KraXen72/shira).
 
 ## Configuration
 
-Shira can be configured using the command line arguments or the config file.
+Shira can be configured using command line arguments or a config file.
 
-The config file is created automatically when you run shira for the first time at `~/.shiradl/config.json` on Linux and `%USERPROFILE%\.shiradl\config.json` on Windows. Config file values can be overridden using command line arguments.
+The config file is created automatically on first run at `~/.shiradl/config.json` on Linux/macOS and `%USERPROFILE%\.shiradl\config.json` on Windows. Command line arguments override config file values.
 
-| Command line argument / Config file key | Description | Default value | 
-| ----- | ----- | ----- | 
-| `-f`, `--final-path` / `final_path` | Path where the downloaded files will be saved. | `./YouTube Music` | 
-| `-t`, `--temp-path` / `temp_path` | Path where the temporary files will be saved. | `./temp` | 
-| `-c`, `--cookies-location` / `cookies_location` | Location of the cookies file. | `null` | 
-| `--ffmpeg-location` / `ffmpeg_location` | Location of the FFmpeg binary. | `ffmpeg` | 
-| `--config-location` / - | Location of the config file. | `<home folder>/.shiradl/config.json` | 
-| `-i`, `--itag` / `itag` | Itag (audio quality/format). [More info](#itags) | `140` | 
-| `--cover-size` / `cover_size` | Size of the cover.  `size >= 0` and `<= 16383` | `1200` | 
-| `--cover-format` / `cover_format` | Format of the cover. `jpg` or `png` | `jpg` | 
-| `--cover-quality` / `cover_quality` | JPEG quality of the cover.  \[1<=x<=100\] | `94` | 
-| `--cover-img` / `cover_img` | Path to image or folder of images. [More info](#cover-img) | `null` | 
-| `--cover-crop` / `cover_crop` | 'crop' takes a 1:1 square from the center, pad always pads top & bottom. `auto`, `crop` or `pad` | `auto` - [More info](#smartcrop) | 
-| `--template-folder` / `template_folder` | Template of the album folders as a format string. | `{albumartist}/{album}` | 
-| `--template-file` / `template_file` | Template of the track files as a format string. | `{track:02d} {title}` | 
-| `-e`, `--exclude-tags` / `exclude_tags` | List of tags to exclude from file tagging separated by commas without spaces. | `null` | 
-| `--truncate` / `truncate` | Maximum length of the file/folder names. | `40` | 
-| `-l`, `--log-level` / `log_level` | Log level. | `INFO` | 
-| `-s`, `--save-cover` / `save_cover` | Save cover as a separate file. | `false` | 
-| `-o`, `--overwrite` / `overwrite` | Overwrite existing files. | `false` | 
-| `-p`, `--print-exceptions` / `print_exceptions` | Print exceptions. | `false` | 
-| `-u`, `--url-txt` / - | Read URLs as location of text files containing URLs. | `false` | 
-| `-n`, `--no-config-file` / - | Don't use the config file. | `false` | 
-| `-w`, `--single-folder` / - | Wrap singles in their own folder instead of placing them directly into artist's folder. | `false` | 
+| Command line argument / Config file key | Description | Default value |
+| --- | --- | --- |
+| `-f`, `--final-path` / `final_path` | Path where downloaded files are saved. | `./YouTube Music` |
+| `-t`, `--temp-path` / `temp_path` | Path where temporary files are saved. | `./temp` |
+| `-c`, `--cookies-location` / `cookies_location` | Location of the cookies file. | `null` |
+| `--ffmpeg-location` / `ffmpeg_location` | Location of the FFmpeg binary (`ffprobe` is looked up beside it or on `PATH`). | `ffmpeg` |
+| `--config-location` / `-` | Location of the config file. | `<home folder>/.shiradl/config.json` |
+| `-i`, `--itag` / `itag` | Itag or `yt-dlp` format selector (`auto` tries `141/140/bestaudio[ext=m4a]/bestaudio`). [More info](#itags) | `auto` |
+| `--cover-size` / `cover_size` | Size of the cover (`0 <= size <= 16383`). | `1200` |
+| `--cover-format` / `cover_format` | Format of the cover (`jpg` or `png`). | `jpg` |
+| `--cover-quality` / `cover_quality` | JPEG quality of the cover (`1 <= quality <= 100`). | `94` |
+| `--cover-img` / `cover_img` | Path to an image or folder of images. [More info](#cover-img) | `null` |
+| `--cover-crop` / `cover_crop` | `auto`, `crop`, or `pad`. [More info](#smart-crop) | `auto` |
+| `--audio-preference` / `audio_preference` | Preferred audio format (`opus`, `aac`, `mp3`, `m4a`, `ogg`). Placeholder; not yet applied during download. | `mp3` |
+| `--template-folder` / `template_folder` | Template for album folders as a format string. | `{albumartist}/{album}` |
+| `--template-file` / `template_file` | Template for track files as a format string. | `{track:02d} {title}` |
+| `-e`, `--exclude-tags` / `exclude_tags` | Comma-separated tags (no spaces) to exclude from tagging. | `null` |
+| `--truncate` / `truncate` | Maximum length of file/folder names (values `<= 4` disable truncation). | `60` |
+| `-l`, `--log-level` / `log_level` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`). | `INFO` |
+| `-s`, `--save-cover` / `save_cover` | Save cover as a separate file. | `false` |
+| `-o`, `--overwrite` / `overwrite` | Overwrite existing files. | `false` |
+| `-p`, `--print-exceptions` / `print_exceptions` | Print tracebacks when errors occur. | `false` |
+| `-u`, `--url-txt` / `-` | Treat positional URLs as paths to text files containing URLs. | `false` |
+| `-n`, `--no-config-file` / `-` | Don't read or create the config file. | `false` |
+| `-w`, `--single-folder` / `single_folder` | Wrap singles in their own folder instead of placing them directly inside the artist folder. | `false` |
+| `--use-playlist-name` / `use_playlist_name` | Append the playlist name to the final location when downloading a playlist. | `false` |
+| `--no-download` / `-` | Skip actual download; write a silent stub file for metadata-only testing. | `false` |
 
 ### Itags
 
-The following itags are available:
+The default `itag` value is `auto`, which passes `141/140/bestaudio[ext=m4a]/bestaudio` to `yt-dlp`. Pass a specific itag/format (e.g., `-i 140`) to override it:
 
-* `140` (128kbps AAC) - default, because it's the result of `bestaudio/best` on a free account
+- `140` (128kbps AAC) — standard free-account audio format.
+- `141` (256kbps AAC) — available for YouTube Premium accounts alongside `--cookies-location`.
+- `251` (128kbps Opus) — often unavailable on some tracks; prefer `auto` or `140`.
 
-* `141` (256kbps AAC) - use if you have premium alongside `--cookies-location` (this fork automatically tries `141` first, then falls back to `140` / `bestaudio[ext=m4a]` / `bestaudio`)
+SoundCloud downloads use MP3 (`"format": "mp3"`).
 
-* `251` (128kbps Opus) - most stuff will error with `Failed to check URL 1/1`. Better to use `140`
-
-SoundCloud will always download in 128kbps MP3
-
-* SoundCloud also offers OPUS, which is currently not supported. [Some people were complaining](https://www.factmag.com/2018/01/04/soundcloud-mp3-opus-format-sound-quality-change-64-128-kbps/) that the quality is worse
-
-* [These are questionable claims](https://old.reddit.com/r/Techno/comments/bzodax/soundcloud_compression_128kbps_mp3_vs_64_kbps/) at best, but better safe than sorry.
+- SoundCloud also offers Opus, which is currently not used due to past [reports of lower quality](https://www.factmag.com/2018/01/04/soundcloud-mp3-opus-format-sound-quality-change-64-128-kbps/) (though [those claims are debated](https://old.reddit.com/r/Techno/comments/bzodax/soundcloud_compression_128kbps_mp3_vs_64_kbps/)).
 
 ### Tag variables
 
-The following variables can be used in the template folder/file and/or in the `exclude_tags` list:
+The following variables can be used in `--template-folder` / `--template-file` and/or `--exclude-tags`:
 
-`title`, `album`, `artist`, `albumartist`, `track`, `tracktotal`, `year`, `date`, `cover`, `comments`, `lyrics`, `media_type`, `rating`, `track`, `tracktotal`, `mb_releasetrackid`, `mb_releasegroupid`, `mb_artistid`, `mb_albumartistid`
-
-To exclude all musicbrainz tags, you can add `mb*` to `exclude_tags`. (This does not work for other types of tags).
+- `title`, `album`, `artist`, `albumartist`, `track`, `tracktotal`, `year`, `date`, `comments`, `lyrics`, `mb_releasetrackid`, `mb_releasegroupid`, `mb_artistid`, `mb_albumartistid`
+- `cover` can be passed to `--exclude-tags` to skip embedding cover art (it is not a filename template variable).
+- To exclude all MusicBrainz ID tags, add `mb*` to `exclude_tags`.
+- `disc` and `disctotal` are always written as `1`.
 
 ### Cover formats
 
@@ -201,163 +171,101 @@ Can be either `jpg` or `png`.
 
 ### Cover img
 
-* Pass in a path to an image file, and it will get used for all of the links you're currently downloading.
+- Pass a path to an image file to use it for all downloaded tracks.
+- Pass a path to a folder and shira will use the first `.jpg`, `.jpeg`, or `.png` whose stem matches the track/video ID.
+  - You don't need covers for every track in a playlist/album.
+  - SoundCloud also matches the image stem against the URL slug, e.g.:
+    `https://soundcloud.com/yatashi-gang-63564467/lovely-bastards-yatashigang` => `lovely-bastards-yatashigang.jpg` / `.png`
 
-* Pass in a path to a folder, and the script will use the first image matching the track/video id and jpeg/png format
+### Smart crop
 
-  * You don't have to create covers for all tracks/videos in the playlist/album/etc.
+For non-square thumbnails (e.g., 16:9 YouTube videos or portrait artwork), `--cover-crop` controls how the 1:1 cover is generated:
 
-  * SoundCloud will also consider images based on the URL slug instead of id
-
-  * *for example*: `https://soundcloud.com/yatashi-gang-63564467/lovely-bastards-yatashigang` => `lovely-bastards-yatashigang.jpg` / `.png`
+- `auto` (default): samples pixels near the four corners; crops to a centered square if the corners are uniform, otherwise pads to a square using the corner or dominant color.
+- `crop`: always crops a centered 1:1 square.
+- `pad`: always pads the shorter dimension to make a 1:1 square.
 
 ## Troubleshooting
 
-* **`Requested format is not available` / `Signature solving failed` / `n challenge solving failed`:**
-
-  * Make sure `nodejs` is installed and available in your `PATH`.
-
-  * Update `yt-dlp` inside your environment (`pip install -U "yt-dlp[default]"`).
-
-* if shira can't download songs, first try [updating](#updating); the issue is likely that `yt-dlp` or something else needs updating
-
-* In case shira still can't download songs / you're having other issues:
-
-  * uv: `uv tool install --force git+https://github.com/Warsaw-Pact/shira`
-
-  * pipx: `pipx install --force git+https://github.com/Warsaw-Pact/shira`
-
-  * uvx: `uvx --from git+https://github.com/Warsaw-Pact/shira shiradl <args>` (doesn't install, only runs)
-
-* `python: No module named shiradl`
-
-  * Make sure you are not already in the `shiradl` directory, e.g. `/shira/shiradl`. if yes, move up one directory with `cd ..` and retry.
-
-* I really need to run this on `python` 3.8+ and updating to 3.11+ is not an option
-
-  * run `uv add typing-extensions` and modify `tagging.py` accordingly:
-
-  ```diff
-  - from typing import NotRequired, TypedDict
-  + from typing_extensions import NotRequired, TypedDict
-  ```
+- **`Requested format is not available` / `Signature solving failed` / `n challenge solving failed`:**
+  - Make sure `nodejs` is installed and available in your `PATH`.
+  - Update `yt-dlp` inside your environment (`pip install -U "yt-dlp[default]"`).
+- If shira still can't download songs, try [updating](#updating):
+  - uv: `uv tool install --force git+https://github.com/Warsaw-Pact/shira`
+  - pipx: `pipx install --force git+https://github.com/Warsaw-Pact/shira`
+  - uvx: `uvx --from git+https://github.com/Warsaw-Pact/shira shiradl <args>`
+- `python: No module named shiradl`:
+  - Make sure you are not inside the inner `shiradl/` package directory (e.g., `shira/shiradl`). Move up one directory (`cd ..`) and retry.
+- **Python version:** Python **3.11+** is required (`match`/`case`, `X | Y` unions, and `typing.NotRequired` are used throughout).
 
 ### Uninstalling
 
-If you're uninstalling because shira doesn't work, please open a GitHub issue on [this fork](https://github.com/Warsaw-Pact/shira/issues/new) about what exactly doesn't work. Thanks!
+If you're uninstalling because shira doesn't work, please open a GitHub issue on [this fork](https://github.com/Warsaw-Pact/shira/issues/new) describing what failed.
 
-To uninstall, run the appropriate command. If unsure which way you installed shira, run both.
-
-* **uv:** `uv tool uninstall shiradl`
-
-* **pipx:** `pipx uninstall shiradl`
+- **uv:** `uv tool uninstall shiradl`
+- **pipx:** `pipx uninstall shiradl`
 
 ### Installing ffmpeg
 
-#### Installing ffmpeg with scoop
+#### Installing ffmpeg with scoop (Windows)
 
-* Scoop is a package manager for windows. It allows easy installing of programs and their updating from the command line.
-
-* Install [scoop](https://scoop.sh) by running a powershell command (on their website)
-
-* Run `scoop install main/ffmpeg`
-
-* Scoop automatically adds it to path. you can update ffmpeg by doing `scoop update` and `scoop update ffmpeg`/`*`
-
-* If installing scoop/with scoop is not an option, continue reading:
+- Install [scoop](https://scoop.sh) by running the PowerShell command on their website.
+- Run `scoop install main/ffmpeg`.
+- Scoop adds `ffmpeg` (and `ffprobe`) to `PATH`. Update with `scoop update ffmpeg`.
 
 #### Installing ffmpeg on Windows (manual install)
 
-* Related: [Comprehensive tutorial with screenshots](https://phoenixnap.com/kb/ffmpeg-windows)
-
-* Download an auto-built zip of latest ffmpeg: [download](https://www.gyan.dev/ffmpeg/builds/) / [mirror](https://github.com/BtbN/FFmpeg-Builds/releases).
-
-* Extract it somewhere, for example into `C:\ffmpeg`. It's best if the path doesn't have spaces.
+- Related: [Comprehensive tutorial with screenshots](https://phoenixnap.com/kb/ffmpeg-windows)
+- Download a zip build of ffmpeg: [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) / [BtbN mirror](https://github.com/BtbN/FFmpeg-Builds/releases).
+- Extract it somewhere without spaces, e.g., `C:\ffmpeg`.
 
 ##### Adding ffmpeg to PATH
 
-* Look for `Edit the system environment variables` in the Start Menu, launch it.
-
-* Find the `Path` user variable, click `Edit`
-
-* Click `New` on the side and enter the path to the `ffmpeg\bin` folder which has `ffmpeg.exe` in it, e.g. `C:\ffmpeg\bin`
-
-* Click `Ok`. To verify that `ffmpeg` is installed, run `ffmpeg -version` in the terminal.
+- Open **Edit the system environment variables** from the Start Menu.
+- Select `Path` under User variables and click **Edit**.
+- Click **New** and add `C:\ffmpeg\bin` (the folder containing `ffmpeg.exe`).
+- Click **OK**. Verify with `ffmpeg -version` and `ffprobe -version`.
 
 #### Pointing to ffmpeg manually
 
-* If you do not want to add `ffmpeg` to path, you can point to it manually.
+- Use `ffmpeg_location` in the [config](#configuration) or `--ffmpeg-location` on the CLI to point to the `ffmpeg` / `ffmpeg.exe` binary.
+- Keep `ffprobe` (`ffprobe.exe` on Windows) in the same directory or on `PATH`.
 
-* Use the [config](#configuration) option `ffmpeg_location` or the cli flag `--ffmpeg-location` to point to the `ffmpeg.exe` file.
+#### Installing ffmpeg on Linux
 
-* Keep the `ffplay.exe` and `ffprobe.exe` files in the same directory.
-
-#### Installing ffmpeg on linux
-
-* use your distro's package manager to install `ffmpeg` -
+- Use your distro's package manager to install `ffmpeg` (for example: `sudo apt install -y ffmpeg` on Debian/Ubuntu, `sudo dnf install -y ffmpeg` on Fedora, or `sudo pacman -S ffmpeg` on Arch).
 
 ### Setting a cookies file
 
-* By setting a cookies file, you can download age restricted tracks, private playlists and songs in 256kbps AAC if you are a premium user.
-
-* You can export your cookies to a file by using this [Google Chrome extension](https://chrome.google.com/webstore/detail/gdocmgbfkjnnpapoeobnolbbkoibbcif) or [Firefox extension](https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/) on `https://music.youtube.com`
+- With a cookies file, you can download age-restricted tracks, private playlists, and 256kbps AAC audio (itag `141`) if you have YouTube Premium.
+- Export cookies on `https://music.youtube.com` using the [Chrome extension](https://chrome.google.com/webstore/detail/gdocmgbfkjnnpapoeobnolbbkoibbcif) or [Firefox extension](https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/).
 
 ## Contributing
 
-* Please report any bugs in Issues. Pull requests are welcome!
-
-* To contribute, you'll (likely) need a local installation of shira
-
-  * To install the required python version, you can use either:
-
-    * [mise](https://mise.jdx.dev): `mise install` (what I use)
-
-    * [uv](https://docs.astral.sh/uv/concepts/python-versions/): `uv sync` or `uv python install 3.12` (you will need uv anyway)
-
-  * Fork this repo
-
-  * Have `ffmpeg` and [uv](https://docs.astral.sh/uv/getting-started/installation/) installed
-
-  * Install dependencies locally with `uv sync`
-
-  * Make changes (`uv run shiradl` to test)
-
-  * Open a pull request
-
-* If you're planning on implementing something big / that changes a lot, it's worth opening an issue about it first.
-
-* Thanks!
+- Please report bugs in Issues. Pull requests are welcome!
+- Prerequisites: `ffmpeg`, `nodejs`, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+- Install Python 3.11 (matches `.python-version`):
+  - [mise](https://mise.jdx.dev): `mise install`
+  - [uv](https://docs.astral.sh/uv/concepts/python-versions/): `uv python install 3.11` (or `uv sync`)
+- Fork this repo, install dependencies with `uv sync`, test with `uv run shiradl <url>`, and open a pull request.
+- If you're planning a large change, consider opening an issue first.
 
 ### Running tests
 
-* **Install dev dependencies:** `uv sync` (includes dev deps automatically)
-
-* Run all tests: `uv run task test` (will take a couple of minutes, has to download stuff)
-
-* There are different types of tests
-
-  * **Smoke** `uv run task test:smoke`: Downloads only like 3 songs, checking both resulting file size & metadata
-
-  * **Metadata** `uv run task test:meta`: Skips downloading, only checking metadata
-
-  * **Download** `uv run task test:dl`: performs real downloads, checking only if the files are large enough
-
-* To record or refresh inline snapshots run: e.g. `uv run pytest tests/metadata.test.py -v --inline-snapshot=review`
-
-* You can append additional pytest args after `--` when using the `uv run task` helpers
+- **Install dev dependencies:** `uv sync` (includes dev deps automatically)
+- Run offline unit tests: `uv run task test:unit`
+- Run all tests: `uv run task test` (includes live downloads and takes a couple of minutes)
+- Other test suites:
+  - **Smoke** (`uv run task test:smoke`): downloads 3 songs and checks file size & metadata.
+  - **Metadata** (`uv run task test:meta`): skips downloading (`--no-download`) and checks metadata snapshots.
+  - **Download** (`uv run task test:dl`): performs real downloads and verifies file sizes.
+- To review/refresh inline snapshots: `uv run pytest tests/metadata.test.py -v --inline-snapshot=review`
+- Append extra `pytest` args after `--` when using `uv run task`.
 
 ### Publishing a new release
 
-1. Bump the version: `uv version --bump patch` (or `minor` / `major`)
+Note: `.github/workflows/publish.yml` is inherited from upstream and publishes via PyPI trusted publishing (`environment: pypi`) for the package name `shiradl`. For this fork, users normally install directly from GitHub unless PyPI publishing is reconfigured for a separate package name.
 
-2. Commit the version bump (replace `X.Y.Z` with the new version):
-
-   ```bash
-   git commit -am "chore: bump version to X.Y.Z"
-   ```
-
-3. Tag and push: `uv run task release` (see `./scripts/release.sh`)
-
-   This automatically creates a `vX.Y.Z` git tag and runs `git push && git push --tags`.
-
-   Pushing the tag triggers the CI workflow, which runs `uv build` + `uv publish` to release the new version to PyPI.
+1. Bump the version: `uv version --bump patch` (or `minor` / `major`).
+2. Commit the bump: `git commit -am "chore: bump version to X.Y.Z"`.
+3. Tag and push: `uv run task release` (runs `./scripts/release.sh`, which creates `vX.Y.Z` and pushes commits and tags).

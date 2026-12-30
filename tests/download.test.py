@@ -30,7 +30,7 @@ LABELS = [
 
 @pytest.mark.download
 @pytest.mark.timeout(120)
-@pytest.mark.parametrize("url,label", zip(LINKS, LABELS), ids=LABELS)
+@pytest.mark.parametrize("url,label", zip(LINKS, LABELS, strict=True), ids=LABELS)
 def test_download(url, label):
 	final_path = DOWNLOADS_DIR / label
 	final_path.mkdir(parents=True, exist_ok=True)

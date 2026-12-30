@@ -16,7 +16,7 @@ class TermColors:
     BOLD = "\033[1m"
     UNDERLINE = "\033[4m"
 
-def print_color(color: TermColors, text: str):
+def print_color(color: str, text: str):
     print(f"{color}{text}{TermColors.ENDC}")
 
 
@@ -29,7 +29,7 @@ def pprint(val, no_null = False):
 	for [k, v] in val.items():
 		if isinstance(v, bytes):
 			decoded = ""
-			try: 
+			try:
 				decoded = v.decode("utf-8")
 			except UnicodeDecodeError:
 				decoded = "<non-utf8 bytes>"
@@ -40,13 +40,13 @@ def pprint(val, no_null = False):
 			if no_null:
 				continue
 			else:
-				d[k] = "null" 
+				d[k] = "null"
 		else:
 			try:
 				json.dumps(v)
 				d[k] = v
 			except TypeError:
-				d[k] = f"{str(type(v))} is/contains non-serializable"
+				d[k] = f"{type(v)!s} is/contains non-serializable"
 	print(json.dumps(d, indent=2))
 
 def end_path(fp: str, segments = 3):
@@ -55,17 +55,20 @@ def end_path(fp: str, segments = 3):
 
 def progprint(curr: int, total: int, width = 10,  message = "", end = "\r"):
 	global longest_line2
-	perc_factor = (curr / total)
-	scaled_perc = math.floor(width * perc_factor)
-	if curr == total:
+	if total <= 0:
+		perc_factor = 1.0
 		scaled_perc = width
-		perc_factor = 1
+	else:
+		perc_factor = curr / total
+		scaled_perc = math.floor(width * perc_factor)
+		if curr == total:
+			scaled_perc = width
+			perc_factor = 1.0
 	remainder = width - scaled_perc
 	line2 = f" {message}" if message.strip() != "" else ""
-	if len(line2) > longest_line2:
-		longest_line2 = len(line2)
+	longest_line2 = max(longest_line2, len(line2))
 	len_diff = longest_line2 - len(line2)
 	if len_diff > 0: # flush previous line2
 		line2 += " " * len_diff
-		
+
 	print(f"[{'=' * scaled_perc}{' ' * remainder}] {(perc_factor): 5.0%}{line2}", end=end)

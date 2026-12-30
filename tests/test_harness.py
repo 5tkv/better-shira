@@ -34,7 +34,7 @@ def audio_files(path: Path) -> list[Path]:
 	"""Return sorted list of audio files recursively under path."""
 	return sorted(
 		f for f in path.rglob("*")
-		if f.suffix in {".m4a", ".mp3", ".opus", ".flac"}
+		if f.suffix in {".m4a", ".mp3", ".opus", ".flac", ".aac", ".ogg"}
 	)
 
 def mediafile_dict(path: Path, include_none = False) -> dict:

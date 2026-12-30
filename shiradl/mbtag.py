@@ -8,7 +8,7 @@ from .musicbrainz import MBSong
 from .util import TermColors, end_path, pprint, progprint
 
 # Define supported extensions list using the keys from the TYPES dictionary
-SONG_EXTS = ["mp3", "aac", "alac", "ogg", "opus", "flac", "ape", "wv", "mpc", "asf", "aiff", "dsf", "wav"]
+SONG_EXTS = ["mp3", "m4a", "mp4", "aac", "alac", "ogg", "opus", "flac", "ape", "wv", "mpc", "asf", "aiff", "dsf", "wav"]
 MBID_TAG_KEYS = ["mb_releasetrackid", "mb_releasegroupid", "mb_artistid", "mb_albumartistid"]
 
 # Function to check if a file is a supported song file
@@ -23,15 +23,19 @@ def is_supported_song_file(filename):
 		return False
 
 
-def process_directory(directory_or_file: click.Path, fetch_complete: bool, fetch_partial: bool, dry_run: bool, debug: bool):
-	if not os.path.exists(str(directory_or_file)):
+def process_directory(directory_or_file: str, fetch_complete: bool, fetch_partial: bool, dry_run: bool, debug: bool):
+	if not os.path.exists(directory_or_file):
 		print(f"[error]: Path '{directory_or_file}' does not exist.")
 		return
-	if os.path.isfile(str(directory_or_file)):
-		process_song(str(directory_or_file), 0, 1, fetch_complete, fetch_partial, dry_run, debug)
+	if os.path.isfile(directory_or_file):
+		try:
+			process_song(directory_or_file, 0, 1, fetch_complete, fetch_partial, dry_run, debug)
+		except Exception as e:
+			print(f"Error processing song '{directory_or_file}':")
+			print(e)
 		print()
 		return
-	for root, _, files in os.walk(str(directory_or_file)):
+	for root, _, files in os.walk(directory_or_file):
 		for i in range(len(files)):
 			f = files[i]
 			filepath = os.path.join(root, f)
@@ -48,7 +52,7 @@ def process_directory(directory_or_file: click.Path, fetch_complete: bool, fetch
 
 
 def has_all_mbid_tags(handle: MediaFile):
-	"""these files are skipped alltogether"""
+	"""these files are skipped altogether"""
 	handle_dict = handle.as_dict()
 	return all(handle_dict.get(key) is not None for key in MBID_TAG_KEYS)
 

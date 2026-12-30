@@ -1,0 +1,383 @@
+import ast
+import importlib
+import json
+import sys
+import types
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+from click.testing import CliRunner
+
+
+def _ensure_optional_deps():
+	"""Stub optional runtime deps only when running in a minimal environment."""
+	stubs = {
+		"yt_dlp": {"YoutubeDL": MagicMock},
+		"ytmusicapi": {"YTMusic": MagicMock},
+		"mediafile": {
+			"FileTypeError": type("FileTypeError", (Exception,), {}),
+			"Image": MagicMock,
+			"ImageType": MagicMock,
+			"MediaFile": MagicMock,
+		},
+		"PIL": {"Image": MagicMock, "ImageFilter": MagicMock, "ImageOps": MagicMock},
+		"requests_cache": {"CachedSession": MagicMock},
+		"dateutil": {"parser": MagicMock},
+	}
+	for mod_name, attrs in stubs.items():
+		if mod_name in sys.modules:
+			continue
+		try:
+			importlib.import_module(mod_name)
+		except ImportError:
+			mod = types.ModuleType(mod_name)
+			for k, v in attrs.items():
+				setattr(mod, k, v)
+			sys.modules[mod_name] = mod
+
+
+_ensure_optional_deps()
+
+from shiradl import cli as cli_mod  # noqa: E402
+from shiradl import dl as dl_mod  # noqa: E402
+from shiradl import mbtag as mbtag_mod  # noqa: E402
+from shiradl import metadata as metadata_mod  # noqa: E402
+from shiradl import musicbrainz as mb_mod  # noqa: E402
+from shiradl import tagging as tagging_mod  # noqa: E402
+from shiradl import util as util_mod  # noqa: E402
+
+
+def _make_dl(
+	tmp_path: Path,
+	*,
+	final_path: Path | None = None,
+	itag: str = "auto",
+	truncate: int = 60,
+):
+	return dl_mod.Dl(
+		final_path=final_path if final_path is not None else tmp_path / "out",
+		temp_path=tmp_path / "tmp",
+		cookies_location=None,
+		ffmpeg_location=Path("ffmpeg"),
+		itag=itag,
+		cover_size=1200,
+		cover_format="jpg",
+		cover_quality=94,
+		template_folder="{albumartist}/{album}",
+		template_file="{track:02d} {title}",
+		exclude_tags=None,
+		truncate=truncate,
+		audio_preference="mp3",
+	)
+
+
+@pytest.mark.unit
+def test_all_source_files_parse_on_python_311():
+	for py_file in Path("shiradl").glob("*.py"):
+		ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file), feature_version=(3, 11))
+
+
+@pytest.mark.unit
+def test_audio_preference_choice_and_no_download_excluded(tmp_path: Path):
+	runner = CliRunner()
+	res = runner.invoke(cli_mod.cli, ["--help"])
+	assert res.exit_code == 0
+	assert "opus|aac|mp3|m4a|ogg" in res.output
+
+	bad = runner.invoke(cli_mod.cli, ["--audio-preference", "wav", "--no-config-file", "https://example.com"])
+	assert bad.exit_code == 2
+
+	cfg = tmp_path / "config.json"
+	with patch.object(cli_mod.shutil, "which", return_value="/usr/bin/ffmpeg"):
+		runner.invoke(cli_mod.cli, ["--config-location", str(cfg), "--help"])
+	assert "no_download" in cli_mod.EXCLUDED_PARAMS
+
+	cfg.write_text("{bad json", encoding="utf-8")
+	res_cfg = runner.invoke(cli_mod.cli, ["--config-location", str(cfg), "https://example.com"])
+	assert res_cfg.exit_code != 0
+	assert "Failed to read config file" in res_cfg.output
+
+
+@pytest.mark.unit
+def test_final_inside_temp_aborts_and_normal_run_sets_temp_location(tmp_path: Path):
+	runner = CliRunner()
+	with patch.object(cli_mod.shutil, "which", return_value="/usr/bin/ffmpeg"):
+		res_abort = runner.invoke(
+			cli_mod.cli,
+			["--no-config-file", "-f", str(tmp_path / "sub"), "-t", str(tmp_path), "https://example.com"],
+			input="n\n",
+		)
+		assert res_abort.exit_code == 1
+		assert "Caution: final path" in res_abort.output
+
+		stub_calls = []
+
+		class StubDl(dl_mod.Dl):
+			def get_download_queue(self, url):
+				self.soundcloud = False
+				return [{"id": "vid1", "title": "Song", "url": url}]
+
+			def get_ytmusic_watch_playlist(self, vid):
+				return {"tracks": [{"videoId": vid}]}
+
+			def get_tags(self, wp, track):
+				return {
+					"title": "Song",
+					"artist": "Artist",
+					"album": "Album",
+					"albumartist": "Artist",
+					"track": 1,
+					"tracktotal": 1,
+					"year": "2024",
+					"date": "2024-01-01",
+					"cover_url": "https://example.com/c.jpg",
+				}
+
+			def stub_download(self, temp_loc):
+				stub_calls.append(temp_loc)
+
+			def fixup(self, src, dst):
+				dst.parent.mkdir(parents=True, exist_ok=True)
+				dst.write_bytes(b"audio")
+
+		preexisting = tmp_path / "tmp_existing"
+		preexisting.mkdir()
+		keep_file = preexisting / "keep.txt"
+		keep_file.write_text("do not delete", encoding="utf-8")
+
+		with (
+			patch.object(cli_mod, "Dl", StubDl),
+			patch.object(cli_mod, "musicbrainz_enrich_tags", side_effect=lambda tags, *a, **kw: tags),
+			patch.object(cli_mod, "metadata_applier"),
+		):
+			res_ok = runner.invoke(
+				cli_mod.cli,
+				[
+					"--no-config-file",
+					"--no-download",
+					"-f",
+					str(tmp_path / "out"),
+					"-t",
+					str(preexisting),
+					"https://music.youtube.com/watch?v=vid1",
+				],
+			)
+		assert res_ok.exit_code == 0, res_ok.output
+		assert stub_calls == [preexisting / "vid1.m4a"]
+		assert keep_file.exists()
+
+
+@pytest.mark.unit
+def test_dl_formats_lyrics_state_reset_and_fixup(tmp_path: Path):
+	captured = []
+
+	class FakeYDL:
+		def __init__(self, opts):
+			captured.append((opts, []))
+
+		def __enter__(self):
+			return self
+
+		def __exit__(self, *args):
+			return False
+
+		def download(self, url):
+			captured[-1][1].append(url)
+
+	d = _make_dl(tmp_path, itag="auto")
+	with patch.object(dl_mod, "YoutubeDL", FakeYDL):
+		d.download("abc123", tmp_path / "a.m4a")
+		d.download_souncloud("https://soundcloud.com/a/b", tmp_path / "b.mp3")
+
+	assert captured[0][0]["format"] == "141/140/bestaudio[ext=m4a]/bestaudio"
+	assert captured[0][1] == ["https://music.youtube.com/watch?v=abc123"]
+	assert captured[1][0]["format"] == "mp3"
+	assert "audio_preference" not in captured[1][0]
+
+	# Explicit itag is honored
+	d_explicit = _make_dl(tmp_path, itag="140")
+	with patch.object(dl_mod, "YoutubeDL", FakeYDL):
+		d_explicit.download("abc123", tmp_path / "c.m4a")
+	assert captured[2][0]["format"] == "140"
+
+	# truncate == 4 does not yield empty filename
+	d_trunc = _make_dl(tmp_path, truncate=4)
+	assert d_trunc.truncate is None
+
+	# get_download_queue resets soundcloud and final_path between URLs
+	infos = {
+		"https://soundcloud.com/a/b": {"webpage_url": "https://soundcloud.com/a/b", "webpage_url_basename": "b"},
+		"https://music.youtube.com/watch?v=x": {"webpage_url": "https://music.youtube.com/watch?v=x", "webpage_url_basename": "watch"},
+	}
+	d_multi = _make_dl(tmp_path, final_path=Path("./YouTube Music"))
+	with patch.object(d_multi, "get_ydl_extract_info", side_effect=lambda u: infos[u]):
+		d_multi.get_download_queue("https://soundcloud.com/a/b")
+		assert d_multi.soundcloud is True
+		assert d_multi.final_path == Path("./SoundCloud")
+		d_multi.get_download_queue("https://music.youtube.com/watch?v=x")
+		assert d_multi.soundcloud is False
+		assert d_multi.final_path == Path("./YouTube Music")
+
+	# Lyrics are fetched even for track 1
+	d_tags = _make_dl(tmp_path)
+	d_tags.ytmusic = MagicMock()
+	d_tags.ytmusic.get_album.return_value = {
+		"title": "Album",
+		"artists": [{"name": "Artist"}],
+		"trackCount": 2,
+		"year": "2024",
+		"audioPlaylistId": "PL1",
+	}
+	d_tags.ytmusic.get_lyrics.return_value = {"lyrics": "la la la"}
+	wp = {
+		"tracks": [
+			{
+				"videoId": "v1",
+				"title": "Track 1",
+				"artists": [{"name": "Artist"}],
+				"album": {"id": "MPRE1"},
+				"thumbnail": [{"url": "https://img/a=w60"}],
+			}
+		],
+		"lyrics": "lyr-id",
+	}
+	with patch.object(d_tags, "get_ydl_extract_info", return_value={"entries": [{"id": "v1"}, {"id": "v2"}]}):
+		tags = d_tags.get_tags(wp, {"release_date": "20240102"})
+	assert tags["track"] == 1
+	assert tags["lyrics"] == "la la la"
+
+	# fixup skips -movflags +faststart for mp3 and passes -y
+	cmds = []
+	with (
+		patch.object(d, "get_audio_codec", return_value="mp3"),
+		patch.object(dl_mod.subprocess, "run", side_effect=lambda cmd, **kw: cmds.append(cmd)),
+	):
+		d.fixup(tmp_path / "b.mp3", tmp_path / "b_fixed.mp3")
+	assert "-y" in cmds[0]
+	assert "-movflags" not in cmds[0]
+
+	# save_cover prefers cover_bytes over cover_url
+	cover_out = tmp_path / "Cover.jpg"
+	with patch.object(dl_mod, "get_cover") as mock_get_cover:
+		d.save_cover({"cover_bytes": b"local-bytes", "cover_url": "https://example.com/c.jpg"}, cover_out)
+	assert cover_out.read_bytes() == b"local-bytes"
+	mock_get_cover.assert_not_called()
+
+
+@pytest.mark.unit
+def test_metadata_helpers():
+	# smart_tag does not mutate additional_values and handles empty input
+	extra = ["A"]
+	val, _ = metadata_mod.smart_tag(["k"], {"k": "B"}, extra)
+	assert extra == ["A"]
+	assert val in {"A", "B"}
+	assert metadata_mod.smart_tag(["missing"], {}, []) == ("", [])
+
+	# get_year raises descriptive ValueError when missing
+	with pytest.raises(ValueError, match="missing"):
+		metadata_mod.get_year({})
+	with pytest.raises(ValueError, match="missing"):
+		metadata_mod.get_year({}, {})
+
+	# dash_split picks non-keyword side for remix titles
+	obj = {"artist": [], "title": []}
+	res = metadata_mod.dash_split({"title": "DJ Remix - Real Song", "channel": "DJ"}, "title", obj)
+	assert res["title"] == ["Real Song"]
+	assert res["artist"] == ["DJ"]
+
+	# clean_title drops whitespace-only brackets and avoids collapsing duplicates wrongly
+	assert metadata_mod.clean_title("Song [   ] [Live]") == "Song"
+	assert metadata_mod.clean_title("IDOL【ENGLISH EDM COVER】「アイドル」") == "IDOL [ENGLISH EDM COVER] [アイドル]"
+
+	# get_youtube_maxres_thumbnail uses passed url and skips non-ok responses
+	class FakeRes:
+		def __init__(self, ok):
+			self.ok = ok
+
+	mock_req = MagicMock()
+	mock_req.get.side_effect = [FakeRes(False), FakeRes(True)]
+	with patch.object(metadata_mod, "req", mock_req):
+		thumb = metadata_mod.get_youtube_maxres_thumbnail(
+			{
+				"thumbnail": "https://fallback",
+				"thumbnails": [
+					{"url": "https://img/hqdefault.jpg"},
+					{"url": "https://img/maxresdefault.jpg"},
+				],
+			}
+		)
+	assert thumb == "https://img/hqdefault.jpg"
+
+
+@pytest.mark.unit
+def test_musicbrainz_helpers_and_state_isolation():
+	# Missing joinphrase defaults to "&", not literal "None"
+	acreds = [
+		{"name": "A", "sort-name": "A", "artist": {"id": "1", "name": "A", "sort-name": "A"}},
+		{"name": "B", "sort-name": "B", "artist": {"id": "2", "name": "B", "sort-name": "B"}},
+	]
+	assert mb_mod.check_artist_match("A & B", acreds) is True
+	assert mb_mod.check_artist_match("None", []) is False
+
+	# save_song_dict does not mix artist from track 1 with album from track 2
+	song = mb_mod.MBSong(title="Target Song", artist="Real Artist", album="Real Album")
+	tracks = [
+		{
+			"id": "r1",
+			"title": "Different Song",
+			"artist-credit": [{"name": "Real Artist", "sort-name": "Real Artist", "artist": {"id": "a1", "name": "Real Artist", "sort-name": "Real Artist"}}],
+			"releases": [{"id": "rel1", "title": "Other Album", "artist-credit": [], "release-group": {"id": "rg1"}, "date": "2020"}],
+		},
+		{
+			"id": "r2",
+			"title": "Another Song",
+			"artist-credit": [{"name": "Wrong Artist", "sort-name": "Wrong Artist", "artist": {"id": "a2", "name": "Wrong Artist", "sort-name": "Wrong Artist"}}],
+			"releases": [{"id": "rel2", "title": "Real Album", "artist-credit": [], "release-group": {"id": "rg2"}, "date": "2020"}],
+		},
+	]
+	with patch.object(song, "fetch_artist") as mock_fetch_artist:
+		song.save_song_dict(tracks)
+	assert song.song_dict is None
+	assert song.mb_artistid == "a1"
+	assert song.mb_releasegroupid is None
+	mock_fetch_artist.assert_not_called()
+
+	# Lucene escaping handles quotes and backslashes
+	assert mb_mod._escape_lucene_quoted('A "B" \\ C') == 'A \\"B\\" \\\\ C'
+
+	# musicbrainz_enrich_tags handles errors without crashing
+	tags = {"title": "T", "artist": "A", "album": "Al", "albumartist": "A", "track": 1, "tracktotal": 1, "year": "2020", "date": "2020-01-01", "cover_url": ""}
+	with patch.object(mb_mod.MBSong, "fetch_song", side_effect=RuntimeError("offline")):
+		assert mb_mod.musicbrainz_enrich_tags(tags) is tags
+
+
+@pytest.mark.unit
+def test_mbtag_and_tagging_and_util_helpers(tmp_path: Path):
+	# mbtag supports m4a and does not save on error or empty MBIDs
+	assert mbtag_mod.is_supported_song_file("track.m4a") is True
+
+	fake_handle = MagicMock()
+	fake_handle.title = "Song"
+	fake_handle.artist = "Artist"
+	fake_handle.album = "Album"
+	fake_handle.as_dict.return_value = {"mb_releasetrackid": "keep"}
+
+	with (
+		patch.object(mbtag_mod, "MediaFile", return_value=fake_handle),
+		patch.object(mbtag_mod.MBSong, "fetch_song", side_effect=RuntimeError("fail")),
+	):
+		mbtag_mod.process_song("track.m4a", 0, 1, False, True)
+	fake_handle.save.assert_not_called()
+
+	# SoundCloud local cover strips trailing slash and query string
+	img = tmp_path / "my-track.jpg"
+	img.write_bytes(b"img-data")
+	assert tagging_mod.get_cover_local(tmp_path, "https://soundcloud.com/user/my-track/?si=123", True) == b"img-data"
+
+	# progprint handles total == 0 without ZeroDivisionError
+	util_mod.progprint(0, 0, message="done", end="\n")
+
+	# test_config.json parses and matches current CLI keys
+	cfg = json.loads(Path("tests/test_config.json").read_text(encoding="utf-8"))
+	assert {"cover_img", "cover_crop", "audio_preference", "no_download"}.issubset(cfg.keys())

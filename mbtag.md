@@ -2,13 +2,14 @@
 work in progress
 
 tagging utility which is part of shira
-primary use is to add MusicBrainz ID tags to existing songs which were not downlaoded by shira
+primary use is to add MusicBrainz ID tags to existing songs which were not downloaded by shira
 
 docs TBD
 just use the main cli for now, or explore the code
 
 ```
-Usage: python -m mbtag [OPTIONS] INPUT_PATH
+Usage: mbtag [OPTIONS] INPUT_PATH
+(or: python -m shiradl.mbtag [OPTIONS] INPUT_PATH)
 
 Options:
   -c, --fetch-complete  Fetch from MusicBrainz even if has mb_releasetrackid, 

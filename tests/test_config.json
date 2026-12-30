@@ -7,6 +7,9 @@
 	"cover_size": 1200,
 	"cover_format": "jpg",
 	"cover_quality": 94,
+	"cover_img": null,
+	"cover_crop": "auto",
+	"audio_preference": "mp3",
 	"template_folder": "{albumartist}/{album}",
 	"template_file": "{track:02d} {title}",
 	"exclude_tags": null,
@@ -18,5 +21,6 @@
 	"url_txt": false,
 	"no_config_file": false,
 	"single_folder": false,
-	"use_playlist_name": false
-  }
+	"use_playlist_name": false,
+	"no_download": false
+}

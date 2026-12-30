@@ -1,12 +1,8 @@
-# depedencies
+# dependencies
 click
-yt-dlp
+yt-dlp[default]
 ytmusicapi==1.12.1
 mediafile
 pillow
 requests-cache
 python-dateutil
-pytest
-pytest-timeout
-inline-snapshot
-taskipy

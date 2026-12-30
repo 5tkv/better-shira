@@ -12,3 +12,7 @@ __pycache__
 !renovate.json
 repomix-output*
 tests/downloads
+dist/
+build/
+*.egg-info/
+shira_requests_cache*
