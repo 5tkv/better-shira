@@ -99,8 +99,9 @@ def process_song(filepath: str, ind: int, total: int, fetch_complete: bool, fetc
 	)
 	try:
 		mb.fetch_song()
-	except:
-		print("coundn't fetch tags from musicbrainz, skipping...")
+	except Exception as e:
+		print(f"couldn't fetch tags from musicbrainz ({e}), skipping...")
+		return
 
 	if debug:
 		pprint(mb.get_mbid_tags())
@@ -112,8 +113,15 @@ def process_song(filepath: str, ind: int, total: int, fetch_complete: bool, fetc
 		print(json.dumps(mb.get_mbid_tags(), indent=2))
 		return
 	else:
-		for [k, v] in mb.get_mbid_tags().items():
-			setattr(handle, k, v)
+		mbid_tags = mb.get_mbid_tags()
+		updated = False
+		for k, v in mbid_tags.items():
+			if v is not None:
+				setattr(handle, k, v)
+				updated = True
+		if not updated:
+			progprint(ind, total, message="[skipped] no MusicBrainz IDs found  ")
+			return
 		handle.save()
 		ptags = mb.get_mb_tags()
 		msg = ""
@@ -128,7 +136,7 @@ def process_song(filepath: str, ind: int, total: int, fetch_complete: bool, fetc
 
 @click.command()
 @click.argument("input_path", type=click.Path(exists=True, file_okay=True, resolve_path=True))
-@click.option("--fetch-complete", "-c", is_flag=True, help=f"Fetch from MusicBrainz even if has {", ".join(MBID_TAG_KEYS)} present.")
+@click.option("--fetch-complete", "-c", is_flag=True, help=f"Fetch from MusicBrainz even if has {', '.join(MBID_TAG_KEYS)} present.")
 @click.option("--fetch-partial", "-p", is_flag=True, help="Fetch from MusicBrainz even if has some mb_* tags present.")
 @click.option("--dry-run", "-d", is_flag=True, help="Don't write to any files, just print out the mb_* tags")
 @click.option("--debug", "-g", is_flag=True, help="Prints out extra information for debugging. Does not imply --dry-run.")
