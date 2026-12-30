@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from statistics import mean, stdev
 from typing import NotRequired, TypedDict
+from urllib.parse import urlparse
 
 from dateutil import parser
 from mediafile import Image as MFImage
@@ -33,6 +34,10 @@ class Tags(TypedDict):
 	rating: NotRequired[int]
 	comments: NotRequired[str]
 	lyrics: NotRequired[str]
+	mb_releasetrackid: NotRequired[str | bytes]
+	mb_releasegroupid: NotRequired[str | bytes]
+	mb_artistid: NotRequired[str | bytes | list[str] | list[bytes]]
+	mb_albumartistid: NotRequired[str | bytes]
 
 fallback_mv_keys = ["artist", "albumartist"]
 
@@ -66,7 +71,9 @@ def metadata_applier(tags: Tags, fixed_location: Path, exclude_tags: list[str], 
 
 @functools.lru_cache
 def get_cover(url):
-	return req.get(url).content
+	res = req.get(url)
+	res.raise_for_status()
+	return res.content
 
 def get_cover_local(file_path: Path, id_or_url: str, is_soundcloud: bool):
 	"""
@@ -76,11 +83,12 @@ def get_cover_local(file_path: Path, id_or_url: str, is_soundcloud: bool):
 	if file_path.is_file():
 		return file_path.read_bytes()
 	elif file_path.is_dir():
+		target = urlparse(id_or_url).path.rstrip("/").split("/")[-1] if is_soundcloud else id_or_url
 		for filename in os.listdir(file_path):
 			fp = file_path / filename
 			if (not fp.is_file()) or (fp.suffix.lower() not in [".jpg", ".jpeg", ".png"]):
 				continue
-			if (is_soundcloud and id_or_url.split("/")[-1] == fp.stem) or (is_soundcloud is False and id_or_url == fp.stem):
+			if target == fp.stem:
 				return fp.read_bytes()
 	return None
 
@@ -97,14 +105,14 @@ def get_dominant_color(pil_img: Image.Image) -> tuple[int, int, int, int]:
 		return (0,0,0,255)
 
 def sample_image_corners(rgb_image, width, height, border_offset = 50):
+	ox = min(border_offset, max((width - 1) // 2, 0))
+	oy = min(border_offset, max((height - 1) // 2, 0))
 	sample_colors = []
 	regions = [
-		(border_offset, border_offset), # topleft
-		(width - border_offset, border_offset), #topright
-		(border_offset, height - border_offset),   #botleft
-		(width - border_offset, height - border_offset), #botright
-		# (border_slice_center, height//2), #left center
-		# (width//2 + height//2 + border_slice_center, height//2) #right center
+		(ox, oy), # topleft
+		(width - 1 - ox, oy), # topright
+		(ox, height - 1 - oy), # botleft
+		(width - 1 - ox, height - 1 - oy), # botright
 	]
 	for sx, sy in regions:
 		r, g, b = rgb_image.getpixel((sx, sy))
@@ -113,10 +121,10 @@ def sample_image_corners(rgb_image, width, height, border_offset = 50):
 
 def determine_image_crop(image_bytes: bytes):
 	"""
-	samples 4 pixels near the corners and 2 from centers of side slices of the thumbnail (which is first smoothed and reduced to 64 colors)
+	samples 4 pixels near the corners of the thumbnail (which is first smoothed and reduced to 64 colors)
 
-	returns 'crop' if average of standard deviation of r, g and b color channels 
-	from each sample point is lower than a than a threshold, otherwise returns 'pad'
+	returns 'crop' if average of standard deviation of r, g and b color channels
+	from each sample point is lower than a threshold, otherwise returns 'pad'
 	"""
 	pil_img = Image.open(BytesIO(image_bytes))
 	filt_image = pil_img.filter(ImageFilter.SMOOTH).convert("P", palette=Image.Palette.ADAPTIVE, colors=64)
@@ -124,7 +132,7 @@ def determine_image_crop(image_bytes: bytes):
 	
 	width, height = rgb_filt_image.size
 	sample_colors50 = sample_image_corners(rgb_filt_image, width, height, 50)
-	sample_colors0 = sample_image_corners(rgb_filt_image, width, height, 1)
+	sample_colors0 = sample_image_corners(rgb_filt_image, width, height, 0)
 
 	reds, greens, blues = [], [], []
 	for r,g,b in sample_colors50:
@@ -132,9 +140,9 @@ def determine_image_crop(image_bytes: bytes):
 		greens.append(g)
 		blues.append(b)
 
-	dev_red = stdev(reds)
-	dev_green = stdev(greens)
-	dev_blue = stdev(blues)
+	dev_red = stdev(reds) if len(reds) > 1 else 0.0
+	dev_green = stdev(greens) if len(greens) > 1 else 0.0
+	dev_blue = stdev(blues) if len(blues) > 1 else 0.0
 	avg_dev = mean([dev_red, dev_green, dev_blue])
 
 	# if 4 true corners are 100% equal, fill with that.
@@ -148,7 +156,9 @@ def determine_image_crop(image_bytes: bytes):
 		return "pad", fill_recc
 
 def get_1x1_cover(url: str, temp_location: Path, uniqueid: str, cover_format = "JPEG", cover_crop_method = "auto"):
-	image_bytes = req.get(url).content
+	res = req.get(url)
+	res.raise_for_status()
+	image_bytes = res.content
 	pil_img = Image.open(BytesIO(image_bytes))
 
 	width, height = pil_img.size
@@ -157,19 +167,23 @@ def get_1x1_cover(url: str, temp_location: Path, uniqueid: str, cover_format = "
 	if aspect_ratio == 1:
 		return image_bytes
 
-	width, height = pil_img.size
 	recc_fill_color = None
 
 	if cover_crop_method == "auto":
 		cover_crop_method, recc_fill_color = determine_image_crop(image_bytes)
 	
 	if cover_crop_method == "crop":
-		img_half = round(width / 2)
-		rect_half = round(height / 2)
-		pil_img = pil_img.crop((img_half - rect_half, 0, img_half + rect_half, height))
+		side = min(width, height)
+		left = (width - side) // 2
+		top = (height - side) // 2
+		pil_img = pil_img.crop((left, top, left + side, top + side))
 	else:
+		side = max(width, height)
 		dominant_color = get_dominant_color(pil_img) if recc_fill_color is None else recc_fill_color
-		pil_img = ImageOps.pad(pil_img, (width, width), color=dominant_color, centering=(0.5, 0.5))
+		pil_img = ImageOps.pad(pil_img, (side, side), color=dominant_color, centering=(0.5, 0.5))
+
+	if cover_format.upper() == "JPEG" and pil_img.mode not in ("RGB", "L"):
+		pil_img = pil_img.convert("RGB")
 
 	output_bytes = BytesIO()
 	pil_img.save(output_bytes, format=cover_format)

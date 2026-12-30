@@ -16,7 +16,7 @@ logging.basicConfig(
 	datefmt="%H:%M:%S",
 )
 
-EXCLUDED_PARAMS = ("urls", "config_location", "url_txt", "no_config_file", "version", "help")
+EXCLUDED_PARAMS = ("urls", "config_location", "url_txt", "no_config_file", "no_download", "version", "help")
 
 
 def write_default_config_file(ctx: click.Context):
@@ -31,8 +31,14 @@ def no_config_callback(ctx: click.Context, param: click.Parameter, no_config_fil
 		return ctx
 	if not ctx.params["config_location"].exists():
 		write_default_config_file(ctx)
-	with open(ctx.params["config_location"], "r") as f:
-		config_file = dict(json.load(f))
+	try:
+		with open(ctx.params["config_location"], "r") as f:
+			raw_config = json.load(f)
+	except (OSError, json.JSONDecodeError) as e:
+		raise click.ClickException(f'Failed to read config file "{ctx.params["config_location"]}": {e}') from e
+	if not isinstance(raw_config, dict):
+		raise click.ClickException(f'Config file "{ctx.params["config_location"]}" must contain a JSON object.')
+	config_file = raw_config
 	for param in ctx.command.params:
 		if config_file.get(param.name) is not None and ctx.get_parameter_source(param.name) != click.core.ParameterSource.COMMANDLINE: # type: ignore
 			ctx.params[param.name] = param.type_cast_value(ctx, config_file[param.name]) # type: ignore
@@ -46,7 +52,7 @@ def no_config_callback(ctx: click.Context, param: click.Parameter, no_config_fil
 @click.option("--cookies-location", "-c", type=Path, default=None, help="Location of the cookies file.")
 @click.option("--ffmpeg-location", type=Path, default="ffmpeg", help="Location of the FFmpeg binary.")
 @click.option("--config-location", type=Path, default=Path.home() / ".shiradl" / "config.json", help="Location of the config file.")
-@click.option("--itag", "-i", type=str, default="140", help="Itag (audio quality).")
+@click.option("--itag", "-i", type=str, default="auto", help="Itag / yt-dlp format (auto tries 141/140/bestaudio[ext=m4a]/bestaudio).")
 @click.option("--cover-size", type=click.IntRange(0, 16383), default=1200, help="Size of the cover.")
 @click.option("--cover-format", type=click.Choice(["jpg", "png"]), default="jpg", help="Format of the cover.")
 @click.option("--cover-quality", type=click.IntRange(1, 100), default=94, help="JPEG quality of the cover.")
@@ -64,7 +70,7 @@ def no_config_callback(ctx: click.Context, param: click.Parameter, no_config_fil
 @click.option("--url-txt", "-u", is_flag=True, help="Read URLs as location of text files containing URLs.")
 @click.option("--no-config-file", "-n", is_flag=True, callback=no_config_callback, help="Don't use the config file.")
 @click.option("--single-folder", "-w", is_flag=True, help="Wrap singles in their own folder instead of placing them directly into artist's folder.")
-@click.option("--use-playlist-name", type=bool, is_flag=True, help="Uses the playlist name in the final location when downloading a playlist.")
+@click.option("--use-playlist-name", is_flag=True, help="Uses the playlist name in the final location when downloading a playlist.")
 @click.option("--no-download", is_flag=True, help="Skip actual download; write a silent stub file for metadata-only testing.")
 @click.version_option(package_name="shiradl")
 @click.help_option("-h", "--help")
@@ -100,10 +106,10 @@ def cli(
 	logger.setLevel(log_level)
 	if not shutil.which(str(ffmpeg_location)):
 		logger.critical(f'FFmpeg not found at "{ffmpeg_location}"')
-		return
+		raise SystemExit(1)
 	if cookies_location is not None and not cookies_location.exists():
 		logger.critical(f'Cookies file not found at "{cookies_location}"')
-		return
+		raise SystemExit(1)
 	if url_txt:
 		logger.debug("Reading URLs from text files")
 		_urls = []
@@ -123,6 +129,7 @@ def cli(
 			raise click.Abort()
 	logger.debug("Starting downloader")
 
+	temp_existed = temp_path.exists()
 	dl = Dl(
 		final_path,
 		temp_path,
@@ -139,20 +146,29 @@ def cli(
 		dump_json=log_level == "DEBUG",
 		use_playlist_name=use_playlist_name
 	)
-	download_queue = []
+	if not shutil.which(str(dl.ffprobe_location)):
+		logger.critical(f'FFprobe not found at "{dl.ffprobe_location}"')
+		raise SystemExit(1)
+	error_count = 0
+	download_queue: list[tuple[str, bool, Path, list[dict]]] = []
 	for i, url in enumerate(urls):
 		try:
 			logger.debug(f'Checking "{url}" (URL {i + 1}/{len(urls)})')
-			download_queue.append(dl.get_download_queue(url))
-		except (CookieLoadError) as he: # handled exceptions
+			tracks = dl.get_download_queue(url)
+			download_queue.append((url, dl.soundcloud, dl.final_path, tracks))
+		except CookieLoadError as he: # handled exceptions
+			error_count += 1
 			logger.error(he, exc_info=False)
 		except Exception:
+			error_count += 1
 			logger.error(f"Failed to check URL {i + 1}/{len(urls)}", exc_info=print_exceptions)
-			logging.exception("")
-	error_count = 0
-	for i, url in enumerate(download_queue):
-		for j, track in enumerate(url):
-			logger.info(f'Downloading "{track["title"]}" (track {j + 1}/{len(url)} from URL {i + 1}/{len(download_queue)})')
+	for i, (source_url, is_soundcloud, queue_final_path, tracks) in enumerate(download_queue):
+		dl.soundcloud = is_soundcloud
+		dl.final_path = queue_final_path
+		for j, track in enumerate(tracks):
+			logger.info(f'Downloading "{track["title"]}" (track {j + 1}/{len(tracks)} from URL {i + 1}/{len(download_queue)})')
+			temp_location: Path | None = None
+			fixed_location: Path | None = None
 			try:
 				logger.debug("Getting tags")
 				ytmusic_watch_playlist = dl.get_ytmusic_watch_playlist(track["id"])
@@ -169,7 +185,7 @@ def cli(
 					tags = smart_metadata(tag_track, temp_path, "JPEG" if dl.cover_format == "jpg" else "PNG", cover_crop)
 					is_single = tags.get("comments") == TIGER_SINGLE
 					if is_single:
-						tags["comments"] = str(track.get("webpage_url") or track.get("original_url") or track.get("url") or url)
+						tags["comments"] = str(track.get("webpage_url") or track.get("original_url") or track.get("url") or source_url)
 				else:
 					tags = dl.get_tags(ytmusic_watch_playlist, track)
 					is_single = tags["tracktotal"] == 1
@@ -218,12 +234,22 @@ def cli(
 			except Exception:
 				error_count += 1
 				logger.error(
-					f'Failed to download "{track["title"]}" (track {j + 1}/{len(url)} from URL ' + f"{i + 1}/{len(download_queue)})",
+					f'Failed to download "{track["title"]}" (track {j + 1}/{len(tracks)} from URL ' + f"{i + 1}/{len(download_queue)})",
 					exc_info=print_exceptions,
 				)
-				logging.exception("")
 			finally:
 				if temp_path.exists():
 					logger.debug(f'Cleaning up "{temp_path}"')
-					dl.cleanup() 
+					if not temp_existed:
+						dl.cleanup()
+					else:
+						for candidate in (temp_location, fixed_location):
+							if candidate is not None and candidate.exists():
+								candidate.unlink()
+						try:
+							temp_path.rmdir()
+						except OSError:
+							pass
 	logger.info(f"Done ({error_count} error(s))")
+	if error_count > 0:
+		raise SystemExit(1)

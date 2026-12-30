@@ -19,7 +19,7 @@ def parse_datestring(datestr: str):
 		parts = datestr.split("-")
 		return { "year": parts[0], "month": parts[1], "day": parts[2] }
 	else:
-		raise Exception(f"parse_datesting: unknown format of '{datestr}' - use YYYY-MM-DD or YYYYMMDD")
+		raise Exception(f"parse_datestring: unknown format of '{datestr}' - use YYYY-MM-DD or YYYYMMDD")
 
 
 def get_year(track: dict[str, str | int], ytmusic_album: dict[str, str | int] | None = None):
@@ -28,7 +28,7 @@ def get_year(track: dict[str, str | int], ytmusic_album: dict[str, str | int] | 
 		"day": "01",
 		"month": "01",
 		"year": ""
-	}		
+	}
 	release_date = ""
 	release_year = ""
 
@@ -38,11 +38,16 @@ def get_year(track: dict[str, str | int], ytmusic_album: dict[str, str | int] | 
 	if upload_date: # YYYYMMDD
 		date = parse_datestring(upload_date)
 	elif ytmusic_album is not None:
-		date["year"] = str(ytmusic_album.get("year") or track.get("release_year"))
+		raw_year = ytmusic_album.get("year") or track.get("release_year")
+		if raw_year is None or str(raw_year).strip() == "":
+			raise ValueError("get_year: missing year metadata on track and album")
+		date["year"] = str(raw_year)
+	else:
+		raise ValueError("get_year: missing release_date/upload_date and album year metadata")
 
 	release_year = date["year"]
 	release_date = datetime.datetime(day=int(date["day"]), month=int(date["month"]), year=int(date["year"])).isoformat() + "Z"
-			
+
 	return release_year, release_date
 
 def dash_split(info, title_key: str,  obj):
@@ -52,13 +57,18 @@ def dash_split(info, title_key: str,  obj):
 	for keyword in ["animatic", "remix"]:
 		if keyword in info[title_key].lower():
 			obj["artist"].append(info["channel"])
-			obj["title"].append(split_title[0] if keyword in split_title[1].lower() else split_title[0])
+			if keyword in split_title[1].lower():
+				obj["title"].append(split_title[0])
+			elif keyword in split_title[0].lower():
+				obj["title"].append(split_title[1])
+			else:
+				obj["title"].append(split_title[0])
 			classic_ordering = False
 			break
 	if classic_ordering:
 		obj["artist"].append(split_title[0])
 		obj["title"].append(split_title[1])
-	
+
 	return obj
 
 
@@ -66,7 +76,7 @@ def smart_tag(list_of_keys: list[str], data_obj: dict, additional_values: list[s
 	"""
 	counts how many times each value occurs and returns the value that occurs the most
 	"""
-	tags = additional_values if additional_values is not None else []
+	tags = list(additional_values) if additional_values is not None else []
 	for item in list_of_keys:
 		if item in data_obj:
 			tags.append(data_obj[item])
@@ -77,33 +87,25 @@ def smart_tag(list_of_keys: list[str], data_obj: dict, additional_values: list[s
 
 	# filter out none and 'null'
 	cleaned_tags = list(filter(lambda x: x is not None and x != "null", tags))
+	if not cleaned_tags:
+		return "", cleaned_tags
 
 	counts = Counter(cleaned_tags) # count how many times a string occurs in the tags list
-	counts_entries = list(counts.items())
-	sorted_counts = sorted(counts_entries, key = lambda x: x[1]) # sort it (ascending)
-	dehashed_counts = list(reversed(sorted_counts)) # reverse (descending)
-
-	top_result = dehashed_counts[0][0]
-
-	# resolve conficlics
-	if len(dehashed_counts) > 1 and dehashed_counts[0][1] == dehashed_counts[1][1]:
-		second_result = dehashed_counts[1][0]
-
-		# for example if years look like this: [('2017', 1), ({'year': '2017', 'month': '10', 'day': '19'}, 1)]
-		if isinstance(top_result, str) and isinstance(second_result, dict):
-			top_result, second_result = second_result, top_result
+	top_result = counts.most_common(1)[0][0]
 
 	return top_result, cleaned_tags
 
 # site extractors
 def youtube_extractor(info):
-	md_keys = { "title": ["title", "track", "alt_title"], "artist": ["artist", "channel", "creator"], "albumartist": [], "album": ["album"] }
-	add_values = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
+	md_keys: dict[str, list[str]] = { "title": ["title", "track", "alt_title"], "artist": ["artist", "channel", "creator"], "albumartist": [], "album": ["album"] }
+	add_values: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
 
 	# video title is: Artist - Title format
-	if info["title"].count(" - ") == 1:
+	title = info.get("title", "")
+	fulltitle = info.get("fulltitle", "")
+	if title.count(" - ") == 1:
 		add_values = dash_split(info, "title", add_values)
-	if info["fulltitle"].count(" - ") == 1:
+	if fulltitle and fulltitle != title and fulltitle.count(" - ") == 1:
 		add_values = dash_split(info, "fulltitle", add_values)
 
 	# channel is: Artist - Topic was superseeded by YTMusic API
@@ -111,38 +113,40 @@ def youtube_extractor(info):
 	return md_keys, add_values
 
 def soundcloud_extractor(info):
-	md_keys = { "title": ["title", "fulltitle"], "artist": ["uploader"], "albumartist": ["uploader"], "album": [] }
-	add_values = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
+	md_keys: dict[str, list[str]] = { "title": ["title", "fulltitle"], "artist": ["uploader"], "albumartist": ["uploader"], "album": [] }
+	add_values: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
 
 	return md_keys, add_values
 
 def get_youtube_maxres_thumbnail(info):
 	# sometimes info["thumbnail"] results in the fallback youtube 404 gray thumbnail
 	pinged_urls = []
-	thumbs = list(reversed(info["thumbnails"]))
+	thumbs = list(reversed(info.get("thumbnails") or []))
 
 	def ping_yt(url: str):
-		res = req.get(str(t["url"]))
-		pinged_urls.append(t["url"])
+		res = req.get(url)
+		pinged_urls.append(url)
 		return res
 
 	for t in thumbs: # try to get maxresdefault
-		if t["url"] in pinged_urls:
+		url = str(t.get("url", ""))
+		if not url or url in pinged_urls:
 			continue
-		if t["url"].endswith("/maxresdefault.jpg") or t["url"].endswith("/maxresdefault.png"):
-			res = ping_yt(t["url"])
-			if res.status_code == 404:
+		if url.endswith("/maxresdefault.jpg") or url.endswith("/maxresdefault.png"):
+			res = ping_yt(url)
+			if not res.ok:
 				continue
-			return str(t["url"])
-	for t in thumbs: # otherwise, just take the one with the best preference but out format
-		if t["url"] in pinged_urls:
+			return url
+	for t in thumbs: # otherwise, just take the one with the best preference for our format
+		url = str(t.get("url", ""))
+		if not url or url in pinged_urls:
 			continue
-		if t["url"].endswith(".jpg") or t["url"].endswith(".png"):
-			res = ping_yt(t["url"])
-			if res.status_code == 404:
+		if url.endswith(".jpg") or url.endswith(".png"):
+			res = ping_yt(url)
+			if not res.ok:
 				continue
-			return str(t["url"])
-	return str(info["thumbnail"])
+			return url
+	return str(info.get("thumbnail", ""))
 
 # based on the original https://github.com/KraXen72/tiger
 def smart_metadata(info, temp_location: Path, cover_format = "JPEG", cover_crop_method = "auto"):
@@ -150,9 +154,10 @@ def smart_metadata(info, temp_location: Path, cover_format = "JPEG", cover_crop_
 	grabs as much info as it can from all over the place
 	gets the most likely tag and returns a dict
 	"""
-	
+
 	thumbnail = get_youtube_maxres_thumbnail(info)
 	# thumbnail = info["thumbnail"]
+	fallback_id = "".join(str(random.randint(0, 9)) for _ in range(16))
 	md: Tags = {
 		"title": "",
 		"artist": "",
@@ -164,16 +169,16 @@ def smart_metadata(info, temp_location: Path, cover_format = "JPEG", cover_crop_
 		"date": "",
 		"cover_url": thumbnail,
 		"cover_bytes": get_1x1_cover(
-			thumbnail, 
-			temp_location, 
-			info.get("id") or clean_title(info.get("title")) or str(random.randint(0, 9) * "16"), 
-			cover_format, 
+			thumbnail,
+			temp_location,
+			info.get("id") or clean_title(info.get("title", "")) or fallback_id,
+			cover_format,
 			cover_crop_method
 		)
 	}
-	md_keys = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], } # keys to check from the 'info object'. site specific.
-	add_values = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
-	others = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
+	md_keys: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], } # keys to check from the 'info object'. site specific.
+	add_values: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
+	others: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
 
 	domain = info["webpage_url_domain"]
 	match domain:
@@ -183,10 +188,11 @@ def smart_metadata(info, temp_location: Path, cover_format = "JPEG", cover_crop_
 			if domain != "youtube.com":
 				print("[warning] unsupported domain:", str(domain), "using youtube extractor as fallback.")
 			md_keys, add_values = youtube_extractor(info)
-	
+
 	md["title"], others["title"] = smart_tag(md_keys["title"], info, add_values["title"])
 	md["artist"], others["artist"] = smart_tag(md_keys["artist"], info, add_values["artist"])
-	md["albumartist"], others["albumartist"] = smart_tag(md_keys["albumartist"], info, [md["artist"]] + add_values["albumartist"])
+	initial_albumartists = list(md["artist"]) if isinstance(md["artist"], list) else [md["artist"]]
+	md["albumartist"], others["albumartist"] = smart_tag(md_keys["albumartist"], info, initial_albumartists + add_values["albumartist"])
 
 	md["title"] = clean_title(str(md["title"]))
 
@@ -218,14 +224,14 @@ def clean_title(title: str):
 
 	for char in title_banned_chars:
 		title = title.replace(char, "")
-	for lb, rb in bracket_tuples: 
+	for lb, rb in bracket_tuples:
 		lbe, rbe = re.escape(lb), re.escape(rb) # check for all matching variations of brackets
 		for m in re.finditer(rf"{lbe}([^{lbe}{rbe}]+){rbe}", title):
-			subs = "" # preserve info about a song cover or it's japanese title
-			if "cover" in m.group(0).lower() or re.match(r"^[一-龠]+|[ぁ-ゔ]+|[ァ-ヴー]+|[々〆〤ヶ]+|\s+$", m.group(1)) is not None:
+			subs = "" # preserve info about a song cover or its japanese title
+			if "cover" in m.group(0).lower() or re.match(r"^(?:[一-龠]+|[ぁ-ゔ]+|[ァ-ヴー]+|[々〆〤ヶ]+)", m.group(1)) is not None:
 				subs = f"[{m.group(1)}]"
-			title = title.replace(m.group(0), subs)
-	
+			title = title.replace(m.group(0), subs, 1)
+
 	title = re.sub(yeet_emoji, "", title) # remove emoji
 	title = re.sub(r"\*\b[A-Z ]+\b\*", "", title) # remove stuff like *NOW ON ALL PLATFORMS*
 	title = re.sub(r"(\S)\[", r"\g<1>" + " [", title, flags=re.MULTILINE) # jap title whitespace fix

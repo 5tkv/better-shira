@@ -1,5 +1,6 @@
 import json
 import re
+from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from typing import TypedDict
 
@@ -8,12 +9,10 @@ from requests_cache import CachedSession
 from .metadata import clean_title, parse_datestring
 from .tagging import Tags
 
-# it's better if this is a "submodule" of shira (a part of it)
-# works on it's own (name == __main__), but everything apart from the musibrainz logic doesen't live in it
-# it's in a separate python module is to have a separate command & to separate the code
+# This submodule contains MusicBrainz lookup logic used by both shiradl and mbtag.
 
-# at some point, i might have to just switch this to depend on picard itself or it's submodule - i can only get so far with lookup
-# acoutsid fingerprinting might be a good idea
+# at some point, i might have to just switch this to depend on picard itself or its submodule - i can only get so far with lookup
+# acoustid fingerprinting might be a good idea
 # however, even then, it's not 100% accurate...
 
 MBArtist = TypedDict("MBArtist", { 
@@ -47,7 +46,7 @@ leading_zero_re = r"(?<=\b)0+(?=[1-9])" # strips all leading zeros
 
 # MusicBrainz usually has songs with feat. in the title without it
 # look i'm not stoked about this regex but it works
-title_feat_re = r"\s?(?:(ft\. \b.+\b)|(\(feat\.?.+\)))" 
+title_feat_re = r"\s?(?:(ft\. \b.+\b)|(\(feat\.?[^)]+\)))"
 
 yeet_regexes = [
 	leading_zero_re,
@@ -56,6 +55,21 @@ yeet_regexes = [
 ]
 
 hyphens_re = r"‐|‑|‒|–|—|―|⁃|－" # non-standard hyphens
+
+
+def _escape_lucene_quoted(value: str) -> str:
+	return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _escape_lucene_term(value: str) -> str:
+	return re.sub(r'([+\-!(){}\[\]^"~*?:\\/]|&&|\|\|)', r"\\\1", value)
+
+
+def _get_user_agent_version() -> str:
+	try:
+		return _pkg_version("shiradl")
+	except PackageNotFoundError:
+		return "0.0.0"
 
 def normalized_compare_regex(in1: str, in2: str, strict = True, debug = False):
 	"""
@@ -84,10 +98,13 @@ def check_bareartist_match(artist: str, a_dict: MBArtist):
 		or artist == a_dict["sort-name"] or artist.lower() == a_dict["sort-name"].lower()
 
 def check_artist_match(artist: str, acred_list: list[MBArtistCredit]):
-	"""fuzzy song artist matching (matches serveral artists as well)"""
+	"""fuzzy song artist matching (matches several artists as well)"""
+	if not acred_list:
+		return False
 	if len(acred_list) > 1:
 		# not using ARTIST_SEPARATOR here because ytmusic joins artists by &
-		joinphrase = str(acred_list[0].get("joinphrase")).strip() or "&" 
+		raw_joinphrase = acred_list[0].get("joinphrase")
+		joinphrase = (str(raw_joinphrase) if raw_joinphrase is not None else "").strip() or "&"
 		yt_artists = [a.strip() for a in artist.split(joinphrase)]
 		
 		all_artists_match = True
@@ -133,7 +150,7 @@ def check_title_match(title: str, r_dict: MBRecording, debug = False):
 		or normalized_compare_regex(title, r_dict["title"], debug=debug)
 
 def get_mb_artistids(a_list: list[MBArtistCredit], return_single = False):
-	"""get artist mdid or list of mbids"""
+	"""get artist mbid or list of mbids"""
 	if len(a_list) == 1 or return_single:
 		return a_list[0]["artist"]["id"]
 	else:
@@ -159,31 +176,31 @@ class MBSong:
 		self.base = "https://musicbrainz.org/ws/2"
 		self.default_params = { "fmt": "json" }
 		self.req = CachedSession("shira_requests_cache", expire_after=cache_lifetime_seconds, use_cache_dir=True)
-		self.head = { "User-Agent": f"shiradl/{_pkg_version('shiradl')} ( https://github.com/KraXen72/shira )" }
+		self.head = { "User-Agent": f"shiradl/{_get_user_agent_version()} ( https://github.com/Warsaw-Pact/shira )" }
 
-		self.song_dict = None # MBRecording
-		self.artist_dict = None # MBArtistCredit
-		self.album_dict = None # MBRelease
+		self.song_dict: MBRecording | None = None
+		self.artist_dict: list[MBArtistCredit] | MBArtist | None = None
+		self.album_dict: MBRelease | None = None
 
-		self.mb_releasetrackid = None # song mbid
-		self.mb_releasegroupid = None # album mbid
-		self.mb_artistid = None # artist mbid
+		self.mb_releasetrackid: str | None = None # song mbid
+		self.mb_releasegroupid: str | None = None # album mbid
+		self.mb_artistid: str | list[str] | None = None # artist mbid
 		self.debug = debug
 
 	def fetch_song(self):
 		"""
 		ping mb api to get song (/recording)
-		subsequently calls fetch_arist if nothing is found
+		subsequently calls fetch_artist if nothing is found
 		"""
 		params = {
-			"query": f'{self.title} AND artist:"{self.artist}" AND release:"{self.album}"',
+			"query": f'{_escape_lucene_term(self.title)} AND artist:"{_escape_lucene_quoted(self.artist)}" AND release:"{_escape_lucene_quoted(self.album)}"',
 			**self.default_params
 		}
 		res = self.req.get(f"{self.base}/recording", params=params, headers=self.head)
 		if self.debug:
 			print(res.url, res.status_code)
 			print("fetch_song query:", params["query"])
-		if res.status_code and res.status_code >= 200 and res.status_code < 300:
+		if res.status_code and 200 <= res.status_code < 300:
 			resjson = json.loads(res.text)
 			self.save_song_dict(resjson["recordings"])
 		else:
@@ -192,16 +209,18 @@ class MBSong:
 	def fetch_artist(self):
 		"""ping mb api to get artist (/artist)"""
 		params = {
-			"query": self.artist,
+			"query": _escape_lucene_term(self.artist),
 			**self.default_params
 		}
 		res = self.req.get(f"{self.base}/artist", params=params, headers=self.head)
 		if self.debug:
 			print(res.url)
 			print("fetch_artist query:", params["query"])
-		if res.status_code and res.status_code >= 200 and res.status_code < 300:
+		if res.status_code and 200 <= res.status_code < 300:
 			resjson = json.loads(res.text)
 			self.save_artist_dict(resjson["artists"])
+		elif self.debug:
+			print(f"fetch_artist: status code {res.status_code}")
 
 	def _debug_print_track(self, track: MBRecording, titm: bool, artm: bool, albm: bool):
 		if not self.debug:
@@ -219,44 +238,47 @@ class MBSong:
 		"""find the most similar song"""
 
 		if self.debug:
-			f = open("info.json", "w", encoding="utf8")
-			json.dump(tracks, f, indent=4, ensure_ascii=False)
-			f.close()
+			with open("mb_info.json", "w", encoding="utf8") as f:
+				json.dump(tracks, f, indent=4, ensure_ascii=False)
 			print("looking for:")
 			print("title:", self.title)
 			print("artist:", self.artist)
 			print("album:", self.album)
-		
+
+		first_artist_match: list[MBArtistCredit] | None = None
 		for t in tracks:
 			if ("artist-credit" not in t) or (len(t["artist-credit"]) == 0) or ("releases" not in t) or (len(t["releases"]) == 0):
 				continue
 
 			title_match = check_title_match(self.title, t, self.debug)
-			artist_match = False
-			album_match = False
-			
-			if check_artist_match(self.artist, t["artist-credit"]):
-				self.mb_artistid = get_mb_artistids(t["artist-credit"])
-				self.artist_dict = t["artist-credit"]
-				artist_match = True
-				
+			artist_match = check_artist_match(self.artist, t["artist-credit"])
+			matched_release: MBRelease | None = None
+
+			if artist_match and first_artist_match is None:
+				first_artist_match = t["artist-credit"]
+
 			for a in t["releases"]:
 				if check_album_match(self.album, a, title_match, artist_match):
-					self.mb_releasegroupid = a["release-group"]["id"]
-					self.album_dict = a
-					album_match = True
-					self._debug_print_track(t, title_match, artist_match, album_match)
+					matched_release = a
 					break
-				
-			if title_match and artist_match and album_match:
+
+			if title_match and artist_match and matched_release is not None:
+				self.mb_artistid = get_mb_artistids(t["artist-credit"])
+				self.artist_dict = t["artist-credit"]
+				self.mb_releasegroupid = matched_release["release-group"]["id"]
+				self.album_dict = matched_release
 				self.mb_releasetrackid = t["id"]
 				self.song_dict = t
-				self._debug_print_track(t, title_match, artist_match, album_match)
+				self._debug_print_track(t, title_match, artist_match, True)
 				break
-			self._debug_print_track(t, title_match, artist_match, album_match)	
-		
+			self._debug_print_track(t, title_match, artist_match, matched_release is not None)
+
 		if self.song_dict is None:
-			self.fetch_artist()
+			if first_artist_match is not None:
+				self.mb_artistid = get_mb_artistids(first_artist_match)
+				self.artist_dict = first_artist_match
+			else:
+				self.fetch_artist()
 
 	def save_artist_dict(self, artists: list[MBArtist]):
 		"""find most similar artist"""
@@ -290,6 +312,7 @@ class MBSong:
 				return return_val + "-01-01"
 			else:
 				print(f"unknown date format {return_val}, skipping date metadata")
+		return None
 
 	def get_mbid_tags(self):
 		"""get mbid tags with proper keys"""
@@ -319,14 +342,15 @@ class MBSong:
 			"album": self.album_dict.get("title") if self.album_dict is not None else None,
 		}
 
-def musicbrainz_enrich_tags(tags: Tags, skip_encode = False, exclude_tags: list[str] = [], use_mbid_data = True):  # noqa: B006
+def musicbrainz_enrich_tags(tags: Tags, skip_encode = False, exclude_tags: list[str] | None = None, use_mbid_data = True):
 	"""takes in a tags dict, adds mbid tags and (by default) also other mb info, returns it"""
+	excluded = exclude_tags if exclude_tags is not None else []
 
 	mb = MBSong(title=tags["title"], artist=str(tags["artist"]), album=tags["album"])
 	try:
 		mb.fetch_song()
-	except:
-		print("coundn't fetch tags from musicbrainz, skipping...")
+	except Exception as e:
+		print(f"couldn't fetch tags from musicbrainz ({e}), skipping...")
 		return tags
 
 	if use_mbid_data:
@@ -346,15 +370,16 @@ def musicbrainz_enrich_tags(tags: Tags, skip_encode = False, exclude_tags: list[
 				tags["date"] = _release_date
 				tags["year"] = parse_datestring(_release_date)["year"]
 	
-	if "mb*" in exclude_tags:
+	if "mb*" in excluded:
 		return tags
 
 	for key, tag in mb.get_mbid_tags().items():
-		if tag is not None and key not in exclude_tags:
+		if tag is not None and key not in excluded:
 			if skip_encode is False:
-				tags[key] =  [ t.encode("utf-8") for t in tag ] if isinstance(tag, list) else tag.encode("utf-8")
+				encoded = [t.encode("utf-8") for t in tag] if isinstance(tag, list) else tag.encode("utf-8")
+				tags[key] = encoded # type: ignore[literal-required]
 			else:
-				tags[key] = tag
+				tags[key] = tag # type: ignore[literal-required]
 	return tags
 
 	
