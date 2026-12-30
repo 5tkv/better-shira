@@ -353,6 +353,63 @@ def test_musicbrainz_helpers_and_state_isolation():
 
 
 @pytest.mark.unit
+def test_musicbrainz_get_with_retry():
+	class FakeResp:
+		def __init__(self, status_code: int, text: str = "{}", headers: dict | None = None):
+			self.status_code = status_code
+			self.text = text
+			self.headers = headers or {}
+			self.url = "https://musicbrainz.org/ws/2/test"
+
+	song = mb_mod.MBSong(title="Target", artist="Artist", album="Album")
+
+	# Immediate 200: no sleep
+	song.req = MagicMock()
+	song.req.get.return_value = FakeResp(200)
+	with patch.object(mb_mod.time, "sleep") as mock_sleep:
+		res = song._get_with_retry("https://musicbrainz.org/ws/2/recording", params={"fmt": "json"})
+	assert res.status_code == 200
+	mock_sleep.assert_not_called()
+	song.req.get.assert_called_once_with(
+		"https://musicbrainz.org/ws/2/recording", params={"fmt": "json"}, headers=song.head
+	)
+
+	# 503 with Retry-After, then 503 with invalid header, then 200
+	song.req = MagicMock()
+	song.req.get.side_effect = [
+		FakeResp(503, headers={"Retry-After": "1"}),
+		FakeResp(503, headers={"Retry-After": "not-a-number"}),
+		FakeResp(200),
+	]
+	with patch.object(mb_mod.time, "sleep") as mock_sleep:
+		res = song._get_with_retry("https://musicbrainz.org/ws/2/recording")
+	assert res.status_code == 200
+	assert [c.args[0] for c in mock_sleep.call_args_list] == [1.5, 2.0]
+
+	# Exhausted retries: returns 503 after max_retries retries without sleeping on last attempt
+	song.req = MagicMock()
+	song.req.get.return_value = FakeResp(503, headers={"Retry-After": "999"})
+	with patch.object(mb_mod.time, "sleep") as mock_sleep:
+		res = song._get_with_retry("https://musicbrainz.org/ws/2/artist", max_retries=4)
+	assert res.status_code == 503
+	assert song.req.get.call_count == 5
+	assert [c.args[0] for c in mock_sleep.call_args_list] == [10.5, 11.0, 11.5, 12.0]
+
+	# fetch_song and fetch_artist route through _get_with_retry
+	song.req = MagicMock()
+	song.req.get.side_effect = [
+		FakeResp(503, headers={"Retry-After": "1"}),
+		FakeResp(200, text='{"recordings": []}'),
+		FakeResp(503, headers={"Retry-After": "1"}),
+		FakeResp(200, text='{"artists": []}'),
+	]
+	with patch.object(mb_mod.time, "sleep") as mock_sleep:
+		song.fetch_song()
+	assert song.req.get.call_count == 4
+	assert mock_sleep.call_count == 2
+
+
+@pytest.mark.unit
 def test_mbtag_and_tagging_and_util_helpers(tmp_path: Path):
 	# mbtag supports m4a and does not save on error or empty MBIDs
 	assert mbtag_mod.is_supported_song_file("track.m4a") is True
