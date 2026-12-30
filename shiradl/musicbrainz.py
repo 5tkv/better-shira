@@ -1,5 +1,6 @@
 import json
 import re
+import time
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from typing import TypedDict
@@ -187,6 +188,25 @@ class MBSong:
 		self.mb_artistid: str | list[str] | None = None # artist mbid
 		self.debug = debug
 
+	def _get_with_retry(self, url: str, params: dict[str, str] | None = None, max_retries: int = 4):
+		"""GET a MusicBrainz URL, retrying HTTP 503 responses with Retry-After + backoff."""
+		attempt = 0
+		while True:
+			res = self.req.get(url, params=params, headers=self.head)
+			if res.status_code != 503 or attempt >= max_retries:
+				return res
+			headers = getattr(res, "headers", None) or {}
+			retry_after = headers.get("Retry-After")
+			try:
+				base_delay = float(retry_after) if retry_after is not None else 1.0
+			except (TypeError, ValueError):
+				base_delay = 1.0
+			delay = min(max(base_delay, 0.0), 10.0) + 0.5 * (attempt + 1)
+			if self.debug:
+				print(f"MusicBrainz 503 for {url}, retrying in {delay:.1f}s ({attempt + 1}/{max_retries})")
+			time.sleep(delay)
+			attempt += 1
+
 	def fetch_song(self):
 		"""
 		ping mb api to get song (/recording)
@@ -196,7 +216,7 @@ class MBSong:
 			"query": f'{_escape_lucene_term(self.title)} AND artist:"{_escape_lucene_quoted(self.artist)}" AND release:"{_escape_lucene_quoted(self.album)}"',
 			**self.default_params
 		}
-		res = self.req.get(f"{self.base}/recording", params=params, headers=self.head)
+		res = self._get_with_retry(f"{self.base}/recording", params=params)
 		if self.debug:
 			print(res.url, res.status_code)
 			print("fetch_song query:", params["query"])
@@ -212,7 +232,7 @@ class MBSong:
 			"query": _escape_lucene_term(self.artist),
 			**self.default_params
 		}
-		res = self.req.get(f"{self.base}/artist", params=params, headers=self.head)
+		res = self._get_with_retry(f"{self.base}/artist", params=params)
 		if self.debug:
 			print(res.url)
 			print("fetch_artist query:", params["query"])
