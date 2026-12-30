@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 authors = [{ name = "KraXen72" }, { name = "glomatico" }]
 dependencies = [
 	"click",
-	"yt-dlp",
+	"yt-dlp[default]",
 	"ytmusicapi==1.12.1",
 	"mediafile",
 	"pillow",
@@ -28,7 +28,7 @@ shiradl = "shiradl.cli:cli"
 mbtag = "shiradl.mbtag:mbtag_cli"
 
 [project.urls]
-repository = "https://github.com/KraXen72/shira"
+repository = "https://github.com/Warsaw-Pact/shira"
 
 [build-system]
 requires = ["hatchling"]
@@ -45,7 +45,8 @@ addopts = "--import-mode=importlib -s"
 markers = [
 	"download: tests that perform actual file downloads",
 	"metadata: tests requiring network access",
-	"smoke: basic sanity-check tests, checking both metadata & download size"
+	"smoke: basic sanity-check tests, checking both metadata & download size",
+	"unit: offline unit tests"
 ]
 
 [tool.taskipy.tasks]
@@ -54,3 +55,4 @@ test = "pytest -v -x"
 "test:dl" = "pytest tests/download.test.py -v -x"
 "test:meta" = "pytest tests/metadata.test.py -v -x"
 "test:smoke" = "pytest tests/smoke.test.py -v -x"
+"test:unit" = "pytest tests/unit.test.py -v -x"
