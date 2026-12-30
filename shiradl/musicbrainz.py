@@ -308,17 +308,19 @@ class MBSong:
 				self.mb_artistid = a["id"]
 				break
 
-	def get_date_str(self):
-		return_val = None
+	def get_date_str(self) -> str | None:
+		return_val: str | None = None
 		if self.song_dict is None:
 			return None
-		elif self.song_dict.get("first-release-date") is not None:
-			return_val = self.song_dict.get("first-release-date")
+		first_date = self.song_dict.get("first-release-date")
+		if isinstance(first_date, str) and first_date:
+			return_val = first_date
 		else:
 			for r in self.song_dict["releases"]:
-				if "date" not in r:
+				rel_date = r.get("date")
+				if not rel_date:
 					continue
-				return_val = r["date"]
+				return_val = rel_date
 				break
 
 		if return_val is not None:
@@ -365,8 +367,9 @@ class MBSong:
 def musicbrainz_enrich_tags(tags: Tags, skip_encode = False, exclude_tags: list[str] | None = None, use_mbid_data = True):
 	"""takes in a tags dict, adds mbid tags and (by default) also other mb info, returns it"""
 	excluded = exclude_tags if exclude_tags is not None else []
+	artist_query = " & ".join(tags["artist"]) if isinstance(tags["artist"], list) else str(tags["artist"])
 
-	mb = MBSong(title=tags["title"], artist=str(tags["artist"]), album=tags["album"])
+	mb = MBSong(title=tags["title"], artist=artist_query, album=tags["album"])
 	try:
 		mb.fetch_song()
 	except Exception as e:

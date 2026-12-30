@@ -126,7 +126,7 @@ def determine_image_crop(image_bytes: bytes):
 	returns 'crop' if average of standard deviation of r, g and b color channels
 	from each sample point is lower than a threshold, otherwise returns 'pad'
 	"""
-	pil_img = Image.open(BytesIO(image_bytes))
+	pil_img = Image.open(BytesIO(image_bytes)).convert("RGB")
 	filt_image = pil_img.filter(ImageFilter.SMOOTH).convert("P", palette=Image.Palette.ADAPTIVE, colors=64)
 	rgb_filt_image = filt_image.convert("RGB")
 	
@@ -179,8 +179,21 @@ def get_1x1_cover(url: str, temp_location: Path, uniqueid: str, cover_format = "
 		pil_img = pil_img.crop((left, top, left + side, top + side))
 	else:
 		side = max(width, height)
-		dominant_color = get_dominant_color(pil_img) if recc_fill_color is None else recc_fill_color
-		pil_img = ImageOps.pad(pil_img, (side, side), color=dominant_color, centering=(0.5, 0.5))
+		keep_alpha = cover_format.upper() != "JPEG" and pil_img.mode in ("RGBA", "LA", "PA")
+		if keep_alpha:
+			pil_img = pil_img.convert("RGBA")
+			if recc_fill_color is None:
+				fill_color: tuple[int, int, int] | tuple[int, int, int, int] = get_dominant_color(pil_img)
+			else:
+				fill_color = (recc_fill_color[0], recc_fill_color[1], recc_fill_color[2], 255)
+		else:
+			pil_img = pil_img.convert("RGB")
+			if recc_fill_color is None:
+				dom = get_dominant_color(pil_img)
+				fill_color = (dom[0], dom[1], dom[2])
+			else:
+				fill_color = recc_fill_color
+		pil_img = ImageOps.pad(pil_img, (side, side), color=fill_color, centering=(0.5, 0.5))
 
 	if cover_format.upper() == "JPEG" and pil_img.mode not in ("RGB", "L"):
 		pil_img = pil_img.convert("RGB")

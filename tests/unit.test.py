@@ -54,6 +54,7 @@ def _make_dl(
 	final_path: Path | None = None,
 	itag: str = "auto",
 	truncate: int = 60,
+	template_file: str = "{track:02d} {title}",
 ):
 	return dl_mod.Dl(
 		final_path=final_path if final_path is not None else tmp_path / "out",
@@ -65,7 +66,7 @@ def _make_dl(
 		cover_format="jpg",
 		cover_quality=94,
 		template_folder="{albumartist}/{album}",
-		template_file="{track:02d} {title}",
+		template_file=template_file,
 		exclude_tags=None,
 		truncate=truncate,
 		audio_preference="mp3",
@@ -438,3 +439,156 @@ def test_mbtag_and_tagging_and_util_helpers(tmp_path: Path):
 	# test_config.json parses and matches current CLI keys
 	cfg = json.loads(Path("tests/test_config.json").read_text(encoding="utf-8"))
 	assert {"cover_img", "cover_crop", "audio_preference", "no_download"}.issubset(cfg.keys())
+
+
+@pytest.mark.unit
+def test_final_audit_edge_cases(tmp_path: Path):
+	# 1. SoundCloud set playlist is expanded without double-appending the playlist dict
+	d = _make_dl(tmp_path, final_path=Path("./YouTube Music"))
+	sc_set = {
+		"_type": "playlist",
+		"webpage_url": "https://soundcloud.com/user/sets/my-playlist",
+		"webpage_url_basename": "my-playlist",
+		"entries": [{"id": "1", "title": "One", "url": "https://soundcloud.com/user/one"}, None],
+	}
+	with patch.object(d, "get_ydl_extract_info", return_value=sc_set):
+		queue = d.get_download_queue("https://soundcloud.com/user/sets/my-playlist")
+	assert d.soundcloud is True
+	assert len(queue) == 1 and queue[0]["id"] == "1"
+
+	# 2. get_ytmusic_watch_playlist guards empty tracks list
+	d.soundcloud = False
+	d.ytmusic = MagicMock()
+	d.ytmusic.get_watch_playlist.return_value = {"tracks": []}
+	with pytest.raises(Exception, match="not available"):
+		d.get_ytmusic_watch_playlist("missing")
+
+	# 3. get_sanizated_string strips whitespace before trailing-dot replacement
+	assert d.get_sanizated_string("Album. ", True) == "Album_"
+
+	# 4. get_final_location decodes single bytes tag values
+	d_tpl = _make_dl(tmp_path, template_file="{mb_releasetrackid}")
+	assert d_tpl.get_final_location({"albumartist": "A", "album": "Al", "mb_releasetrackid": b"mbid-123"}).name == "mbid-123.m4a"
+
+	# 5. __collect_tags handles missing audioPlaylistId cleanly
+	d.ytmusic.get_album.return_value = {"title": "Al", "artists": [{"name": "A"}], "trackCount": 1, "year": "2024"}
+	wp = {
+		"tracks": [{"videoId": "v1", "title": "T", "artists": [{"name": "A"}], "album": {"id": "MPRE1"}, "thumbnail": [{"url": "https://img/a=w60"}]}],
+		"lyrics": None,
+	}
+	assert d.get_tags(wp, {"release_date": "20240101"})["track"] == 1
+
+	# 6. smart_metadata skips get_1x1_cover on empty thumbnail and handles album=None
+	with patch.object(metadata_mod, "get_1x1_cover") as mock_cover:
+		md = metadata_mod.smart_metadata(
+			{"title": "Track", "channel": "Chan", "album": None, "upload_date": "20240101", "thumbnails": [], "thumbnail": ""},
+			tmp_path,
+		)
+	mock_cover.assert_not_called()
+	assert md["album"] == "Track (Single)"
+	assert "cover_bytes" not in md
+
+	# 7. get_date_str skips empty string first-release-date and falls back to release date
+	song = mb_mod.MBSong(title="T", artist="A", album="Al")
+	song.song_dict = {  # type: ignore[assignment]
+		"id": "r1",
+		"title": "T",
+		"artist-credit": [],
+		"first-release-date": "",
+		"releases": [
+			{"id": "rel1", "title": "Al", "artist-credit": [], "release-group": {"id": "rg1"}, "date": ""},
+			{"id": "rel2", "title": "Al", "artist-credit": [], "release-group": {"id": "rg1"}, "date": "2022-05"},
+		],
+	}
+	assert song.get_date_str() == "2022-05-01"
+
+	# 8. musicbrainz_enrich_tags joins list artist names with " & "
+	captured_artists: list[str] = []
+
+	def fake_init(self, title="", artist="", album="", **kw):
+		captured_artists.append(artist)
+		self.song_dict = None
+		self.artist_dict = None
+		self.album_dict = None
+		self.mb_releasetrackid = None
+		self.mb_releasegroupid = None
+		self.mb_artistid = None
+
+	tags = {
+		"title": "T",
+		"artist": ["A1", "A2"],
+		"album": "Al",
+		"albumartist": "A1",
+		"track": 1,
+		"tracktotal": 1,
+		"year": "2020",
+		"date": "2020-01-01",
+		"cover_url": "",
+	}
+	with (
+		patch.object(mb_mod.MBSong, "__init__", fake_init),
+		patch.object(mb_mod.MBSong, "fetch_song"),
+	):
+		mb_mod.musicbrainz_enrich_tags(tags)  # type: ignore[arg-type]
+	assert captured_artists == ["A1 & A2"]
+
+	# 9. --url-txt ignores blank lines and comments; SoundCloud flat set entries use track['url'] and cover_img doesn't KeyError
+	links_file = tmp_path / "links.txt"
+	links_file.write_text("\n# comment\n  https://soundcloud.com/user/sets/s1  \n\n", encoding="utf-8")
+	seen_queue_urls: list[str] = []
+	sc_downloads: list[str] = []
+	cover_file = tmp_path / "cover.jpg"
+	cover_file.write_bytes(b"jpg")
+
+	class StubSCDl(dl_mod.Dl):
+		def get_download_queue(self, url):
+			seen_queue_urls.append(url)
+			self.soundcloud = True
+			return [{"id": "sc1", "title": "SC Track", "url": "https://soundcloud.com/user/sc-track"}]
+
+		def get_ytmusic_watch_playlist(self, vid):
+			return None
+
+		def get_ydl_extract_info(self, url):
+			return {
+				"id": "sc1",
+				"title": "SC Track",
+				"uploader": "user",
+				"webpage_url_domain": "soundcloud.com",
+				"upload_date": "20240101",
+				"thumbnails": [],
+				"thumbnail": "",
+			}
+
+		def download_souncloud(self, url, temp_loc):
+			sc_downloads.append(url)
+
+		def fixup(self, src, dst):
+			dst.parent.mkdir(parents=True, exist_ok=True)
+			dst.write_bytes(b"mp3")
+
+	runner = CliRunner()
+	with (
+		patch.object(cli_mod.shutil, "which", return_value="/usr/bin/ffmpeg"),
+		patch.object(cli_mod, "Dl", StubSCDl),
+		patch.object(cli_mod, "musicbrainz_enrich_tags", side_effect=lambda t, *a, **kw: t),
+		patch.object(cli_mod, "metadata_applier"),
+	):
+		res = runner.invoke(
+			cli_mod.cli,
+			[
+				"--no-config-file",
+				"--url-txt",
+				"--cover-img",
+				str(cover_file),
+				"-f",
+				str(tmp_path / "out"),
+				"-t",
+				str(tmp_path / "tmp"),
+				str(links_file),
+			],
+		)
+	assert res.exit_code == 0, res.output
+	assert seen_queue_urls == ["https://soundcloud.com/user/sets/s1"]
+	assert sc_downloads == ["https://soundcloud.com/user/sc-track"]
+

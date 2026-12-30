@@ -132,7 +132,7 @@ def get_youtube_maxres_thumbnail(info):
 		url = str(t.get("url", ""))
 		if not url or url in pinged_urls:
 			continue
-		if url.endswith("/maxresdefault.jpg") or url.endswith("/maxresdefault.png"):
+		if url.endswith(("/maxresdefault.jpg", "/maxresdefault.png")):
 			res = ping_yt(url)
 			if not res.ok:
 				continue
@@ -141,12 +141,12 @@ def get_youtube_maxres_thumbnail(info):
 		url = str(t.get("url", ""))
 		if not url or url in pinged_urls:
 			continue
-		if url.endswith(".jpg") or url.endswith(".png"):
+		if url.endswith((".jpg", ".png")):
 			res = ping_yt(url)
 			if not res.ok:
 				continue
 			return url
-	return str(info.get("thumbnail", ""))
+	return str(info.get("thumbnail") or "")
 
 # based on the original https://github.com/KraXen72/tiger
 def smart_metadata(info, temp_location: Path, cover_format = "JPEG", cover_crop_method = "auto"):
@@ -168,19 +168,20 @@ def smart_metadata(info, temp_location: Path, cover_format = "JPEG", cover_crop_
 		"year": "",
 		"date": "",
 		"cover_url": thumbnail,
-		"cover_bytes": get_1x1_cover(
+	}
+	if thumbnail:
+		md["cover_bytes"] = get_1x1_cover(
 			thumbnail,
 			temp_location,
 			info.get("id") or clean_title(info.get("title", "")) or fallback_id,
 			cover_format,
 			cover_crop_method
 		)
-	}
 	md_keys: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], } # keys to check from the 'info object'. site specific.
 	add_values: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
 	others: dict[str, list[str]] = { "title": [], "artist": [], "albumartist": [], "album": [], "year": [], }
 
-	domain = info["webpage_url_domain"]
+	domain = info.get("webpage_url_domain", "")
 	match domain:
 		case "soundcloud.com":
 			md_keys, add_values = soundcloud_extractor(info)
@@ -197,7 +198,7 @@ def smart_metadata(info, temp_location: Path, cover_format = "JPEG", cover_crop_
 	md["title"] = clean_title(str(md["title"]))
 
 	# fallback: title (Single) => album, only if there is no album yet
-	if ("album" not in info) and len(add_values["album"]) == 0:
+	if (not info.get("album")) and len(add_values["album"]) == 0:
 		add_values["album"].append(f"{md['title']} (Single)")
 
 	md["album"], others["album"] = smart_tag(md_keys["album"], info, add_values["album"])

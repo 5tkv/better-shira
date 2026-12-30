@@ -239,7 +239,7 @@ For non-square thumbnails (e.g., 16:9 YouTube videos or portrait artwork), `--co
 
 ### Uninstalling
 
-If you're uninstalling because shira doesn't work, please open a GitHub issue on [this fork](https://github.com/Warsaw-Pact/shira/issues/new) describing what failed.
+If you're uninstalling because shira doesn't work, consider opening a pull request on [Warsaw-Pact/shira](https://github.com/Warsaw-Pact/shira/pulls) (GitHub Issues are currently disabled on this fork).
 
 - **uv:** `uv tool uninstall shiradl`
 - **pipx:** `pipx uninstall shiradl`
@@ -281,13 +281,13 @@ If you're uninstalling because shira doesn't work, please open a GitHub issue on
 
 ## Contributing
 
-- Please report bugs in Issues. Pull requests are welcome!
+- Pull requests are welcome! (GitHub Issues are currently disabled on this fork.)
 - Prerequisites: `ffmpeg`, `nodejs`, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 - Install Python 3.11 (matches `.python-version`):
   - [mise](https://mise.jdx.dev): `mise install`
   - [uv](https://docs.astral.sh/uv/concepts/python-versions/): `uv python install 3.11` (or `uv sync`)
 - Fork this repo, install dependencies with `uv sync`, test with `uv run shiradl <url>`, and open a pull request.
-- If you're planning a large change, consider opening an issue first.
+- If you're planning a large change, mention the motivation clearly in your pull request description.
 
 ### Running tests
 

@@ -144,7 +144,7 @@ def process_song(filepath: str, ind: int, total: int, fetch_complete: bool, fetc
 @click.option("--fetch-partial", "-p", is_flag=True, help="Fetch from MusicBrainz even if has some mb_* tags present.")
 @click.option("--dry-run", "-d", is_flag=True, help="Don't write to any files, just print out the mb_* tags")
 @click.option("--debug", "-g", is_flag=True, help="Prints out extra information for debugging. Does not imply --dry-run.")
-def mbtag_cli(input_path: click.Path, fetch_complete=False, fetch_partial=False, dry_run=False, debug=False):
+def mbtag_cli(input_path: str, fetch_complete=False, fetch_partial=False, dry_run=False, debug=False):
 	process_directory(input_path, fetch_complete, fetch_partial, dry_run, debug)
 
 if __name__ == "__main__":
