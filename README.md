@@ -17,19 +17,39 @@
 - Fixed the `--audio-preference` `click.Choice` definition in [`shiradl/cli.py`](./shiradl/cli.py) (separate format choices instead of one comma-separated string).
 - Fixed Python 3.11 f-string syntax compatibility and prevented `mbtag` from wiping existing `mb_*` tags on fetch failures or empty matches in [`shiradl/mbtag.py`](./shiradl/mbtag.py).
 - Fixed multi-URL state leakage (`soundcloud` / `final_path`), lyrics fetching on track 1, `ffprobe` path resolution, `https://` download URL scheme, MP3 `faststart` handling, `save_cover` ignoring `cover_bytes`, `smart_tag`/`get_year`/`dash_split`/`clean_title` edge cases, portrait/RGBA cover handling, MusicBrainz `joinphrase`/Lucene/state-leakage bugs, and exit codes / config validation / duplicate tracebacks in `cli.py`.
+- Added automatic retry with `Retry-After` and incremental backoff for MusicBrainz HTTP 503 errors in [`shiradl/musicbrainz.py`](./shiradl/musicbrainz.py).
 - Added an offline unit test suite in [`tests/unit.test.py`](./tests/unit.test.py).
 
-## Installation
+## Installation (Quick Start)
 
-You need to have:
+### Step 1 — System requirements
 
-- [Python](https://www.python.org/downloads/) (**3.11+**) installed
-- `ffmpeg` (and `ffprobe`) installed (see [Installing ffmpeg](#installing-ffmpeg)) and added to `PATH`, or [specify it with `--ffmpeg-location`](#configuration)
-- **`nodejs`** installed and added to `PATH` (required by `yt-dlp` to solve YouTube's JavaScript challenges; e.g., `sudo dnf install -y nodejs` on Fedora, `sudo apt install -y nodejs` on Debian/Ubuntu, or from [nodejs.org](https://nodejs.org/))
+Install [Python](https://www.python.org/downloads/) (**3.11+**), `ffmpeg` (with `ffprobe`, see [Installing ffmpeg](#installing-ffmpeg) or [specify it with `--ffmpeg-location`](#configuration)), and **`nodejs`** (required by `yt-dlp` to solve YouTube's JavaScript challenges; also available at [nodejs.org](https://nodejs.org/)):
 
-Installation methods (installs this fork from GitHub):
+- **Fedora:**
+  ```bash
+  sudo dnf install -y ffmpeg nodejs
+  ```
+- **Debian/Ubuntu:**
+  ```bash
+  sudo apt install -y ffmpeg nodejs
+  ```
+- **Windows ([scoop](https://scoop.sh)):**
+  ```powershell
+  scoop install main/ffmpeg main/nodejs
+  ```
 
-1. **uv** (preferred) — [install uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
+Verify all three tools are available in your `PATH`:
+
+```bash
+python3 --version && ffmpeg -version && node --version
+```
+
+### Step 2 — Install
+
+Choose one method (installs this fork from GitHub):
+
+1. **uv** (recommended) — [install uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
    ```bash
    uv tool install git+https://github.com/Warsaw-Pact/shira
    ```
@@ -37,12 +57,15 @@ Installation methods (installs this fork from GitHub):
    ```bash
    pipx install git+https://github.com/Warsaw-Pact/shira
    ```
-3. **Local installation with `pip` / `venv`:**
+3. **Local `.venv` (`pip`):**
    ```bash
    git clone https://github.com/Warsaw-Pact/shira
    cd shira
    python3 -m venv .venv
+   # Linux/macOS:
    source .venv/bin/activate
+   # Windows (Command Prompt / PowerShell):
+   # .venv\Scripts\activate
    pip install -e .
    ```
 4. **Local installation with `uv` (for development):** see [Contributing](#contributing).
@@ -52,13 +75,25 @@ Installation methods (installs this fork from GitHub):
 > uvx --from git+https://github.com/Warsaw-Pact/shira shiradl <args>
 > ```
 
+### Step 3 — Verify
+
+Confirm the CLI works, then run a quick test download (keep the URL in quotes):
+
+```bash
+shiradl --help
+shiradl "https://music.youtube.com/watch?v=HdX2COsY2Xk"
+```
+
 ### Updating
 
 If you have previously installed this fork, update it to the latest version if downloads stop working:
 
 - [uv](https://docs.astral.sh/uv/getting-started/installation/): `uv tool install --force git+https://github.com/Warsaw-Pact/shira`
 - [pipx](https://pipx.pypa.io/stable/installation/#installing-pipx): `pipx install --force git+https://github.com/Warsaw-Pact/shira`
-- **Local `.venv`:** `git pull && pip install -U "yt-dlp[default]"`
+- **Local `.venv`:** make sure you are inside the `shira` folder with `.venv` activated (`source .venv/bin/activate` on Linux/macOS or `.venv\Scripts\activate` on Windows), then run:
+  ```bash
+  git pull && pip install -e . && pip install -U "yt-dlp[default]"
+  ```
 
 **Guides**: [Using a cookies file](#setting-a-cookies-file), [**Troubleshooting**](#troubleshooting)
 
@@ -187,6 +222,10 @@ For non-square thumbnails (e.g., 16:9 YouTube videos or portrait artwork), `--co
 
 ## Troubleshooting
 
+- **`shiradl: command not found`:**
+  - If you installed with a local `.venv`, make sure the virtual environment is activated (`source .venv/bin/activate` on Linux/macOS or `.venv\Scripts\activate` on Windows) and that you ran `pip install -e .` from inside the `shira` folder.
+- **`couldn't fetch tags from musicbrainz` (`status code 503`):**
+  - The MusicBrainz server is temporarily busy. Shira automatically retries with `Retry-After` and backoff, and still saves the track using basic tags if all retries fail.
 - **`Requested format is not available` / `Signature solving failed` / `n challenge solving failed`:**
   - Make sure `nodejs` is installed and available in your `PATH`.
   - Update `yt-dlp` inside your environment (`pip install -U "yt-dlp[default]"`).
