@@ -114,8 +114,11 @@ def cli(
 		logger.debug("Reading URLs from text files")
 		_urls = []
 		for url in urls:
-			with open(url, "r") as f:
-				_urls.extend(f.read().splitlines())
+			with open(url, "r", encoding="utf-8") as f:
+				for line in f.read().splitlines():
+					stripped = line.strip()
+					if stripped and not stripped.startswith("#"):
+						_urls.append(stripped)
 		urls = tuple(_urls)
 	resolved_final = final_path.resolve()
 	resolved_temp = temp_path.resolve()
@@ -185,7 +188,7 @@ def cli(
 					tags = smart_metadata(tag_track, temp_path, "JPEG" if dl.cover_format == "jpg" else "PNG", cover_crop)
 					is_single = tags.get("comments") == TIGER_SINGLE
 					if is_single:
-						tags["comments"] = str(track.get("webpage_url") or track.get("original_url") or track.get("url") or source_url)
+						tags["comments"] = str(tag_track.get("webpage_url") or tag_track.get("original_url") or tag_track.get("url") or source_url)
 				else:
 					tags = dl.get_tags(ytmusic_watch_playlist, track)
 					is_single = tags["tracktotal"] == 1
@@ -194,7 +197,8 @@ def cli(
 				# pprint(tags)
 				logger.debug("Applied MusicBrainz Tags")
 				if cover_img:
-					local_img_bytes = get_cover_local(cover_img, track["url"] if dl.soundcloud else track["id"], dl.soundcloud)
+					cover_key = (track.get("webpage_url") or track.get("original_url") or track.get("url") or source_url) if dl.soundcloud else track["id"]
+					local_img_bytes = get_cover_local(cover_img, cover_key, dl.soundcloud)
 					if local_img_bytes is not None:
 						tags["cover_bytes"] = local_img_bytes
 				logger.debug("Applied cover Image")
@@ -208,7 +212,8 @@ def cli(
 					elif dl.soundcloud is False:
 						dl.download(track["id"], temp_location)
 					else:
-						dl.download_souncloud(track.get("original_url") or track["webpage_url"], temp_location)
+						sc_url = track.get("original_url") or track.get("webpage_url") or track["url"]
+						dl.download_souncloud(sc_url, temp_location)
 
 					fixed_location = dl.get_fixed_location(track["id"])
 					logger.debug(f'Remuxing to "{fixed_location}"')

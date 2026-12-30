@@ -70,7 +70,7 @@ class Dl:
 		self.soundcloud = False
 		self.final_path = self.base_final_path
 		url = url.split("&")[0]
-		download_queue = []
+		download_queue: list[dict] = []
 		ydl_extract_info: dict = self.get_ydl_extract_info(url)
 
 		if self.dump_json:
@@ -86,15 +86,15 @@ class Dl:
 			if self.base_final_path == Path("./YouTube Music"):
 				self.final_path = Path("./SoundCloud")
 			self.soundcloud = True
-		if "MPREb_" in basename:
+		if "MPREb_" in basename and ydl_extract_info.get("url"):
 			ydl_extract_info = self.get_ydl_extract_info(ydl_extract_info["url"])
 			basename = ydl_extract_info.get("webpage_url_basename", "")
-		if "playlist" in basename:
+		if ydl_extract_info.get("_type") == "playlist" or "playlist" in basename:
 			if self.use_playlist_name:
 				playlist_name = ydl_extract_info.get("title", "Unknown Playlist")
 				self.final_path = self.final_path / self.get_sanizated_string(playlist_name, True)
 			download_queue.extend(entry for entry in (ydl_extract_info.get("entries") or []) if entry is not None)
-		if "watch" in basename or self.soundcloud:
+		elif "watch" in basename or self.soundcloud:
 			download_queue.append(ydl_extract_info)
 		return download_queue
 
@@ -109,10 +109,12 @@ class Dl:
 		ytmusic_watch_playlist = self.ytmusic.get_watch_playlist(video_id)
 		if ytmusic_watch_playlist is None or isinstance(ytmusic_watch_playlist, str):
 			raise Exception(f"Track is not available (None or string) {video_id}")
-
-		if not ytmusic_watch_playlist["tracks"][0]["length"] and ytmusic_watch_playlist["tracks"][0].get("album"): # type: ignore
+		tracks = ytmusic_watch_playlist.get("tracks") or []
+		if not tracks:
 			raise Exception(f"Track is not available {video_id}")
-		if not ytmusic_watch_playlist["tracks"][0].get("album"): # type: ignore
+		if not tracks[0].get("length") and tracks[0].get("album"): # type: ignore
+			raise Exception(f"Track is not available {video_id}")
+		if not tracks[0].get("album"): # type: ignore
 			return None
 		return ytmusic_watch_playlist
 
@@ -147,11 +149,13 @@ class Dl:
 			+ f'=w{self.cover_size}-l{self.cover_quality}-{"rj" if self.cover_format == "jpg" else "rp"}'
 		}
 
-		entries = self.get_ydl_extract_info(f'https://www.youtube.com/playlist?list={ytmusic_album["audioPlaylistId"]}')["entries"]
-		for i, video in enumerate(entries):
-			if video and video.get("id") == video_id:
-				tags["track"] = i + 1
-				break
+		audio_playlist_id = ytmusic_album.get("audioPlaylistId")
+		if audio_playlist_id:
+			entries = self.get_ydl_extract_info(f"https://www.youtube.com/playlist?list={audio_playlist_id}").get("entries") or []
+			for i, video in enumerate(entries):
+				if video and video.get("id") == video_id:
+					tags["track"] = i + 1
+					break
 
 		if ytmusic_watch_playlist.get("lyrics"):
 			lyrics_data = self.ytmusic.get_lyrics(ytmusic_watch_playlist["lyrics"])
@@ -164,7 +168,7 @@ class Dl:
 	def get_sanizated_string(self, dirty_string, is_folder):
 		dirty_string = re.sub(r'[\\/:*?"<>|;]', "_", dirty_string)
 		if is_folder:
-			dirty_string = dirty_string[: self.truncate]
+			dirty_string = dirty_string[: self.truncate].strip()
 			if dirty_string.endswith("."):
 				dirty_string = dirty_string[:-1] + "_"
 		else:
@@ -199,6 +203,8 @@ class Dl:
 		for k, v in tags.items(): # join artists with & so filenames aren't like ['Artist1', 'Artist2'] but rather Artist1 & Artist2
 			if isinstance(v, list):
 				filename_safe_tags[k] = MV_SEPARATOR_VISUAL.join([ vv if isinstance(vv, str) else vv.decode("utf-8") for vv in v ])
+			elif isinstance(v, bytes):
+				filename_safe_tags[k] = v.decode("utf-8")
 			else:
 				filename_safe_tags[k] = v
 
