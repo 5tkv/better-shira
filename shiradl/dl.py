@@ -238,7 +238,7 @@ class Dl:
 		# it's debatable whether soundcloud's mp3 is better than their opus
 		# because they might just use lower quality audio for opus (there have been complaints)
 		# this can be possibly later changed, for now we'll stick to mp3
-		ydl_opts = {**self.default_ydl_opts, "audio_preference": self.audio_preference, "outtmpl": str(temp_location)}
+		ydl_opts = {**self.default_ydl_opts, "format": "mp3", "outtmpl": str(temp_location)}
 
 		if self.cookies_location is not None:
 			ydl_opts["cookiefile"] = str(self.cookies_location)
