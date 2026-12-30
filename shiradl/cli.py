@@ -51,7 +51,7 @@ def no_config_callback(ctx: click.Context, param: click.Parameter, no_config_fil
 @click.option("--cover-format", type=click.Choice(["jpg", "png"]), default="jpg", help="Format of the cover.")
 @click.option("--cover-quality", type=click.IntRange(1, 100), default=94, help="JPEG quality of the cover.")
 @click.option("--cover-img", type=Path, default=None, help="Path to image or folder of images named video/song id")
-@click.option("--audio-preference", type=click.Choice(["opus, aac, mp3, m4a, ogg"]), default="mp3", help="What your audio files should be saved in, the default is mp3. This comes at a caviat, better-shira will try to download in your preference, but this can't be guarenteeed. If your audio preference is not available, it will download in the best available format. If you want to ensure your audio files are in your preference, you can use ffmpeg to convert them after downloading.")
+@click.option("--audio-preference", type=click.Choice(["opus", "aac", "mp3", "m4a", "ogg"]), default="mp3", help="Preferred audio format (not yet used for downloads; YouTube downloads use best m4a/audio and SoundCloud downloads use mp3).")
 @click.option("--cover-crop", type=click.Choice(["auto", "crop", "pad"]), default="auto", help="'crop' takes a 1:1 square from the center, pad always pads top & bottom")
 @click.option("--template-folder", type=str, default="{albumartist}/{album}", help="Template of the album folders as a format string.")
 @click.option("--template-file", type=str, default="{track:02d} {title}", help="Template of the song files as a format string.")
@@ -111,6 +111,16 @@ def cli(
 			with open(url, "r") as f:
 				_urls.extend(f.read().splitlines())
 		urls = tuple(_urls)
+	resolved_final = final_path.resolve()
+	resolved_temp = temp_path.resolve()
+	if resolved_final == resolved_temp or resolved_final.is_relative_to(resolved_temp):
+		if not click.confirm(
+			f'Caution: final path "{final_path}" is the same as or inside temp path "{temp_path}". '
+			"Cleanup deletes the temp directory and can cause data loss. Continue?",
+			default=False,
+		):
+			logger.info("Exiting, please restart and recheck your final and temp paths.")
+			raise click.Abort()
 	logger.debug("Starting downloader")
 
 	dl = Dl(
@@ -174,14 +184,7 @@ def cli(
 				logger.debug("Applied cover Image")
 				final_location = dl.get_final_location(tags, ".mp3" if dl.soundcloud is True else ".m4a", is_single, single_folder)
 				logger.debug(f'Final location is "{final_location}"')
-				if final_location == temp_path or final_location == temp_path.parent:
-					input("Caution, the final location is the same as it's temporary location, This will cause data loss if your final folder has data that you need (Like your downloads folder), are you 100% sure you would like to continue? (y/n)")
-					if input().strip().captialize().Lower() !="n":
-						print("Exiting, please restart and recheck your final folders.")
-						exit(1)
-
-					if input().strip().capitalize().Lower() !="y":
-						temp_location = dl.get_temp_location(track["id"])
+				temp_location = dl.get_temp_location(track["id"])
 				if not final_location.exists() or overwrite:
 					logger.debug(f'Downloading to "{temp_location}"')
 					if no_download:
